@@ -25,6 +25,11 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const badgeAssets = path.resolve(__dirname, 'assets/badges');
+          const distBadgeAssets = path.resolve(distDir, 'assets/badges');
+          if (fs.existsSync(distDir) && fs.existsSync(badgeAssets)) {
+            fs.cpSync(badgeAssets, distBadgeAssets, {recursive: true, force: true});
+          }
           for (const staticFile of ['sw.js', 'manifest.json']) {
             const srcFile = path.resolve(__dirname, staticFile);
             const destFile = path.resolve(distDir, staticFile);

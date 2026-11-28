@@ -171,6 +171,15 @@ import {
 } from './tabs/growth.js';
 import { renderSymptoms, setAdviceCategory, setAdviceAgeFilter } from './tabs/symptoms.js';
 import { addDiaryEntry, deleteDiaryEntry, renderDiaryTab } from './tabs/diary.js';
+import {
+  syncAchievementsState,
+  renderProfileAchievementsCard,
+  openAchievementsModal,
+  setAchievementsFilter,
+  openAchievementDetail,
+  closeAchievementDetail,
+  openAchievementFromToast
+} from './achievements.js';
 
 function switchTab(tabName, options = {}) {
   store.activeTab = tabName;
@@ -209,6 +218,7 @@ function switchTab(tabName, options = {}) {
 }
 
 function renderAll() {
+  syncAchievementsState({ silent: !store.appState.achievementsInitialized });
   renderHeaderBabyInfo();
   renderHereAndNowWidget();
   evaluateSmartNotifications();
@@ -222,6 +232,7 @@ function enterMainApp() {
   if (gate) gate.classList.add('hidden');
   applyThemeMode(store.appState.themeMode || 'auto');
   renderPwaInstallUI();
+  syncAchievementsState({ silent: true });
   renderAll();
   scrollPageToTop();
   maybeAutoOpenNightMode({ forceOnLaunch: true });
@@ -247,7 +258,9 @@ Object.assign(hooks, {
   renderSolidsMatrixSummary,
   syncSolidsMatrixFromLog,
   renderMilkBankSummary,
-  renderMilkBankModal
+  renderMilkBankModal,
+  renderProfileAchievementsCard,
+  syncAchievementsBeforeSave: () => syncAchievementsState({ silent: !store.appState.achievementsInitialized })
 });
 
 // Регистрируем обработчики для inline-атрибутов HTML
@@ -368,7 +381,12 @@ Object.assign(window, {
   markMilkBatchUsed,
   moveMilkBatchStorage,
   restoreMilkBatch,
-  deleteMilkBatch
+  deleteMilkBatch,
+  openAchievementsModal,
+  setAchievementsFilter,
+  openAchievementDetail,
+  closeAchievementDetail,
+  openAchievementFromToast
 });
 
 async function initApp() {

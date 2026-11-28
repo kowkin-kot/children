@@ -1198,6 +1198,9 @@ export function openProfileModal() {
   renderFamilyMembersList();
   renderActiveInviteBox();
   renderSavedInvitesList();
+  if (typeof hooks.renderProfileAchievementsCard === 'function') {
+    hooks.renderProfileAchievementsCard();
+  }
 
   updateNetworkStatusUI();
   syncRuDateDisplays();

@@ -740,6 +740,9 @@
         </button>
       </div>
 
+      <!-- Компактная сводка достижений в профиле -->
+      <div id="profile-achievements-card"></div>
+
       <form onsubmit="saveProfileSettings(event)" class="space-y-3.5">
         <div>
           <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Имя ребёнка</label>
@@ -1657,8 +1660,60 @@
     </div>
   </div>
 
+  <!-- ==================== МОДАЛЬНОЕ ОКНО: КОЛЛЕКЦИЯ ДОСТИЖЕНИЙ ==================== -->
+  <div id="modal-achievements" onclick="if(event.target===this) closeModal('modal-achievements')" class="fixed inset-0 z-[58] hidden items-end sm:items-center justify-center bg-slate-900/45 dark:bg-black/70 backdrop-blur-xs p-0 sm:p-4 overflow-y-auto">
+    <div class="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl max-w-2xl w-full max-h-[92vh] flex flex-col shadow-xl border border-stone-100 dark:border-slate-800 my-auto animate-fade-in overflow-hidden">
+      <div class="p-4 sm:p-5 border-b border-stone-100 dark:border-slate-800 space-y-3 shrink-0">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <h3 class="font-display font-extrabold text-base sm:text-lg text-slate-900 dark:text-slate-100">Достижения и награды</h3>
+            <p id="achievements-modal-subtitle" class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 tabular-nums">Открыто 0 из 26</p>
+          </div>
+          <button type="button" onclick="closeModal('modal-achievements')" aria-label="Закрыть" class="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-stone-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition shrink-0">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+
+        <div class="w-full h-1.5 rounded-full bg-warmgray dark:bg-slate-800 overflow-hidden">
+          <div id="achievements-modal-progress-bar" class="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400 transition-all duration-300" style="width:0%"></div>
+        </div>
+
+        <div id="achievements-modal-filters" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
+      </div>
+
+      <div class="p-4 sm:p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5 overflow-y-auto flex-1">
+        <div id="achievements-modal-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3"></div>
+        <div id="achievements-modal-empty" class="hidden py-10 text-center text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto leading-relaxed"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== МОДАЛЬНОЕ ОКНО: ПОДРОБНОСТИ ДОСТИЖЕНИЯ ==================== -->
+  <div id="modal-achievement-detail" onclick="if(event.target===this) closeAchievementDetail()" class="fixed inset-0 z-[62] hidden items-end sm:items-center justify-center bg-slate-900/50 dark:bg-black/75 backdrop-blur-xs p-0 sm:p-4 overflow-y-auto">
+    <div class="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl max-w-md w-full max-h-[90vh] flex flex-col shadow-xl border border-stone-100 dark:border-slate-800 my-auto animate-fade-in overflow-hidden">
+      <div class="px-4 pt-3 pb-1 flex items-center justify-end shrink-0">
+        <button type="button" onclick="closeAchievementDetail()" aria-label="Закрыть" class="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-stone-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="achievement-detail-body" class="px-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:pb-6 overflow-y-auto space-y-4"></div>
+    </div>
+  </div>
+
   <!-- ==================== НОЧНОЙ РЕЖИМ «ДЛЯ ОДНОЙ РУКИ» ==================== -->
   <div id="night-mode-overlay" class="fixed inset-0 z-[65] hidden flex-col bg-[#080403] text-[#d6a374] overflow-y-auto select-none"></div>
+
+  <!-- Праздничное уведомление о новом достижении -->
+  <button type="button" id="achievement-unlock-toast" onclick="openAchievementFromToast()" class="fixed top-4 left-1/2 -translate-x-1/2 -translate-y-4 z-[78] opacity-0 pointer-events-none transition-all duration-300 w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-amber-300/80 dark:border-amber-700/70 shadow-xl px-3.5 py-2.5 flex items-center gap-3 text-left">
+    <div class="w-11 h-11 rounded-full ring-2 ring-amber-400 bg-amber-50 dark:bg-amber-950/50 flex items-center justify-center p-1 shrink-0">
+      <img id="achievement-toast-img" src="./assets/badges/age.png" alt="" class="w-9 h-9 object-contain" />
+    </div>
+    <div class="min-w-0 flex-1">
+      <div id="achievement-toast-kicker" class="text-[10px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400 truncate">Достижение открыто</div>
+      <div id="achievement-toast-title" class="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-slate-100 truncate">Награда</div>
+    </div>
+    <svg class="w-4 h-4 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+  </button>
 
   <!-- Всплывающее уведомление (Toast) -->
   <div id="toast-box" class="fixed bottom-28 lg:bottom-6 left-1/2 -translate-x-1/2 z-[80] pointer-events-none opacity-0 transition-opacity duration-200">

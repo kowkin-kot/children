@@ -40,6 +40,8 @@ export function createDefaultState(babyName = '', babyDob = '') {
     growthMetric: 'weight',
     growthRecords: [],
     diaryEntries: [],
+    achievementsInitialized: false,
+    achievementsUnlocked: {},
     deletedIds: {
       journal: {},
       diary: {},
@@ -491,6 +493,27 @@ export function mergeStateWithDefaults(rawState) {
     doctorFilter: ['all', 'planned', 'pending', 'done', 'custom'].includes(rawState.doctorFilter) ? rawState.doctorFilter : 'all',
     growthRecords: Array.isArray(rawState.growthRecords) ? rawState.growthRecords : [],
     diaryEntries: Array.from(combinedDiaryMap.values()),
+    achievementsInitialized: Boolean(rawState.achievementsInitialized),
+    achievementsUnlocked: (() => {
+      const out = {};
+      const rawMap = rawState.achievementsUnlocked;
+      if (rawMap && typeof rawMap === 'object') {
+        for (const [aid, val] of Object.entries(rawMap)) {
+          if (!aid || !val || typeof val !== 'object') continue;
+          const tier = Math.max(0, Math.min(4, Math.round(Number(val.tier) || 0)));
+          if (tier <= 0) continue;
+          const firstAt = Number(val.firstUnlockedAt) || Number(val.lastTierAt) || 0;
+          const lastAt = Number(val.lastTierAt) || firstAt;
+          out[aid] = {
+            tier,
+            firstUnlockedAt: firstAt,
+            lastTierAt: lastAt,
+            babyAgeText: typeof val.babyAgeText === 'string' ? val.babyAgeText.slice(0, 60) : ''
+          };
+        }
+      }
+      return out;
+    })(),
     deletedIds: {
       journal: pruneTombstones(rawState.deletedIds?.journal),
       diary: pruneTombstones(rawState.deletedIds?.diary),
@@ -570,6 +593,8 @@ export function mergeAccountStates(statesList) {
   const familyInvitesMap = new Map();
   const notifHistoryMap = new Map();
   const mergedSnoozedUntil = {};
+  const mergedAchievementsUnlocked = {};
+  let mergedAchievementsInitialized = false;
   const mergedDeletedIds = {
     journal: {},
     diary: {},
@@ -801,6 +826,32 @@ export function mergeAccountStates(statesList) {
       const key = `${h.ts || 0}_${h.title || ''}_${h.type || ''}`;
       notifHistoryMap.set(key, h);
     }
+    if (norm.achievementsInitialized) {
+      mergedAchievementsInitialized = true;
+    }
+    for (const [aid, val] of Object.entries(norm.achievementsUnlocked || {})) {
+      if (!aid || !val || typeof val !== 'object') continue;
+      const tier = Math.max(0, Math.min(4, Math.round(Number(val.tier) || 0)));
+      if (tier <= 0) continue;
+      const prev = mergedAchievementsUnlocked[aid];
+      if (!prev) {
+        mergedAchievementsUnlocked[aid] = { ...val, tier };
+      } else {
+        const bestTier = Math.max(prev.tier || 0, tier);
+        const firstCandidates = [prev.firstUnlockedAt, val.firstUnlockedAt].filter(n => Number(n) > 0);
+        const firstUnlockedAt = firstCandidates.length > 0 ? Math.min(...firstCandidates) : 0;
+        const lastTierAt = Math.max(Number(prev.lastTierAt) || 0, Number(val.lastTierAt) || 0, firstUnlockedAt);
+        const babyAgeText = (tier > (prev.tier || 0) && val.babyAgeText)
+          ? val.babyAgeText
+          : (prev.babyAgeText || val.babyAgeText || '');
+        mergedAchievementsUnlocked[aid] = {
+          tier: bestTier,
+          firstUnlockedAt,
+          lastTierAt,
+          babyAgeText
+        };
+      }
+    }
   }
 
   // Фильтруем записи, удалённые на одном из устройств позже их последнего обновления
@@ -911,6 +962,8 @@ export function mergeAccountStates(statesList) {
     vaccinesMap,
     checkupsMap,
     customVisits: finalCustomVisits,
+    achievementsInitialized: mergedAchievementsInitialized,
+    achievementsUnlocked: mergedAchievementsUnlocked,
     notifications: {
       ...(latestNorm.notifications || {}),
       snoozedUntil: mergedSnoozedUntil,

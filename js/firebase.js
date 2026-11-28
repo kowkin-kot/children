@@ -195,6 +195,11 @@ function hasLocalAdditionsOverCloud(mergedState, cloudState) {
 
 export async function saveAppState() {
   if (!store.currentAccountLogin) return;
+  if (typeof hooks.syncAchievementsBeforeSave === 'function') {
+    try {
+      hooks.syncAchievementsBeforeSave();
+    } catch (_) {}
+  }
   const targetLogin = store.currentAccountLogin;
   localMutationSeq += 1;
 
