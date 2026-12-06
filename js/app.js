@@ -141,6 +141,7 @@ import {
   updateLiveTimersClock,
   renderRhythmAnalytics,
   renderJournalDayStats,
+  renderJournalLogsList,
   openWeeklyDigestDetail,
   openJournalMetricDetail,
   renderJournalTab
@@ -263,6 +264,7 @@ Object.assign(hooks, {
   syncSolidsMatrixFromLog,
   renderMilkBankSummary,
   renderMilkBankModal,
+  renderJournalLogsList,
   renderProfileAchievementsCard,
   syncAchievementsBeforeSave: () => syncAchievementsState({ silent: !store.appState.achievementsInitialized })
 });

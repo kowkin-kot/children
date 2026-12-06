@@ -315,6 +315,7 @@ export function togglePumpingTimer() {
     saveAppState();
     renderMilkBankSummary();
     renderMilkBankModal();
+    if (typeof hooks.renderJournalLogsList === 'function') hooks.renderJournalLogsList();
     updatePumpingTimerClock();
     showToast('Таймер сцеживания запущен');
   } else {
@@ -326,6 +327,7 @@ export function togglePumpingTimer() {
     saveAppState();
     renderMilkBankSummary();
     renderMilkBankModal();
+    if (typeof hooks.renderJournalLogsList === 'function') hooks.renderJournalLogsList();
 
     const startInp = document.getElementById('milk-pump-datetime');
     const durInp = document.getElementById('milk-pump-duration');
