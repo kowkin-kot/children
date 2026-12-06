@@ -986,7 +986,42 @@ export function jumpToLatestJournalDate() {
   renderJournalTab();
 }
 
+let pendingDeleteLogId = '';
+
 export function deleteJournalLog(logId) {
+  const log = (store.appState.journalLogs || []).find(l => l.id === logId);
+  if (!log) return;
+
+  pendingDeleteLogId = logId;
+  const titleEl = document.getElementById('confirm-delete-log-title');
+  const timeEl = document.getElementById('confirm-delete-log-time');
+
+  if (titleEl) {
+    titleEl.textContent = formatDisplayLogTitle(log);
+  }
+  if (timeEl) {
+    const startTs = log.startTime || Date.now();
+    const d = new Date(startTs);
+    const logIso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const timeStr = formatClockHHMM(startTs);
+    const endStr = log.endTime && log.endTime !== log.startTime ? ` – ${formatClockHHMM(log.endTime)}` : '';
+    timeEl.textContent = `${formatDateRu(logIso)} • ${timeStr}${endStr}`;
+  }
+
+  openModal('modal-confirm-delete-log');
+}
+
+export function cancelDeleteJournalLog() {
+  pendingDeleteLogId = '';
+  closeModal('modal-confirm-delete-log');
+}
+
+export function confirmDeleteJournalLog() {
+  const logId = pendingDeleteLogId;
+  pendingDeleteLogId = '';
+  closeModal('modal-confirm-delete-log');
+  if (!logId) return;
+
   markDeletedId('journal', logId, Date.now());
   store.appState.journalLogs = (store.appState.journalLogs || []).filter(l => l.id !== logId);
   saveAppState();

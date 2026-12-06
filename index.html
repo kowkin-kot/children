@@ -1723,6 +1723,35 @@
     </div>
   </div>
 
+  <!-- ==================== МОДАЛЬНОЕ ОКНО: ПОДТВЕРЖДЕНИЕ УДАЛЕНИЯ ЗАПИСИ ЖУРНАЛА ==================== -->
+  <div id="modal-confirm-delete-log" onclick="if(event.target===this) cancelDeleteJournalLog()" class="fixed inset-0 z-[60] hidden items-end sm:items-center justify-center bg-slate-900/45 dark:bg-black/70 backdrop-blur-xs p-0 sm:p-4 overflow-y-auto">
+    <div class="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl max-w-sm w-full p-5 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 shadow-xl border border-stone-100 dark:border-slate-800 space-y-4 my-auto animate-fade-in">
+      <div class="flex items-start gap-3">
+        <div class="w-10 h-10 rounded-2xl bg-rose-50 dark:bg-rose-950/60 text-rose-500 flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+        </div>
+        <div class="min-w-0 flex-1">
+          <h3 class="font-display font-extrabold text-base sm:text-lg text-slate-900 dark:text-slate-100 leading-tight">Удалить запись?</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Это действие нельзя будет отменить.</p>
+        </div>
+      </div>
+
+      <div class="p-3 rounded-2xl bg-warmgray/80 dark:bg-slate-800/80 border border-stone-200/70 dark:border-slate-700/80 space-y-0.5">
+        <div id="confirm-delete-log-title" class="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 break-words"></div>
+        <div id="confirm-delete-log-time" class="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums"></div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2.5 pt-1">
+        <button type="button" onclick="cancelDeleteJournalLog()" class="min-h-[42px] py-2 px-3 rounded-xl bg-warmgray dark:bg-slate-800 hover:bg-stone-200/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-bold transition">
+          Отмена
+        </button>
+        <button type="button" onclick="confirmDeleteJournalLog()" class="min-h-[42px] py-2 px-3 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs sm:text-sm font-bold transition">
+          Удалить
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== НОЧНОЙ РЕЖИМ «ДЛЯ ОДНОЙ РУКИ» ==================== -->
   <div id="night-mode-overlay" class="fixed inset-0 z-[65] hidden flex-col bg-[#080403] text-[#d6a374] overflow-y-auto select-none"></div>
 
