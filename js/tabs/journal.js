@@ -159,7 +159,7 @@ function maybeAutoInsertAwakeGapBeforeNextSleep(activityEnd, excludeActivityId =
   return createAutoAwakeLog(activityEnd, nextStart);
 }
 
-const PURE_AUTO_TITLE_RE = /^(Дневной сон|Ночной сон|Сон|Бодрствование|Прогулка|Левая грудь|Правая грудь|Бутылочка|Кормление|Прикорм|Купание|Сцеживание|Мокрый подгузник|Грязный подгузник|Витамин D3)(?:\s*\(\s*(?:\d+\s*ч(?:\s*\d+\s*мин)?|\d+\s*мин)\s*\))?$/;
+const PURE_AUTO_TITLE_RE = /^(Дневной сон|Ночной сон|Сон|Бодрствование|Прогулка|Левая грудь|Правая грудь|Обе груди(?:\s*:\s*(?:левая\s*→\s*правая|правая\s*→\s*левая))?|Бутылочка|Кормление|Прикорм|Купание|Сцеживание|Мокрый подгузник|Грязный подгузник|Витамин D3)(?:\s*\(\s*(?:\d+\s*ч(?:\s*\d+\s*мин)?|\d+\s*мин)\s*\))?$/;
 const TRAILING_DURATION_RE = /\s*\(\s*(?:\d+\s*ч(?:\s*\d+\s*мин)?|\d+\s*мин)\s*\)$/;
 
 function formatDisplayLogTitle(log) {
@@ -257,11 +257,55 @@ function reconcileAutoAwakeAfterEdit(editedLog, prevBounds) {
   }
 }
 
+export function getBothBreastsLabel(firstBreast = 'left') {
+  return firstBreast === 'right' ? 'Обе груди: правая → левая' : 'Обе груди: левая → правая';
+}
+
+export function getNextRecommendedBreast(appState = store.appState) {
+  const lastBreast = (appState?.journalLogs || []).find(
+    l => l && l.type === 'feeding' && (l.subtype === 'left' || l.subtype === 'right' || l.subtype === 'both')
+  );
+  if (!lastBreast) return 'left';
+  if (lastBreast.subtype === 'both') {
+    return lastBreast.firstBreast === 'right' ? 'left' : 'right';
+  }
+  return lastBreast.subtype === 'left' ? 'right' : 'left';
+}
+
 export function setFeedingSubtype(sub) {
-  store.appState.timers.feeding.subtype = sub;
-  store.appState.timers.feeding.updatedAt = Math.max(Date.now(), (Number(store.appState.timers.feeding.updatedAt) || 0) + 1);
+  const timer = store.appState.timers.feeding;
+  const prevSub = timer.subtype;
+  if (sub === 'both') {
+    if (timer.active && (prevSub === 'left' || prevSub === 'right')) {
+      timer.firstBreast = prevSub;
+    } else if (timer.firstBreast !== 'left' && timer.firstBreast !== 'right') {
+      timer.firstBreast = getNextRecommendedBreast(store.appState);
+    }
+  }
+  timer.subtype = sub;
+  timer.updatedAt = Math.max(Date.now(), (Number(timer.updatedAt) || 0) + 1);
   renderJournalTimersUI();
   saveAppState();
+}
+
+export function setFeedingFirstBreast(side) {
+  const timer = store.appState.timers.feeding;
+  timer.firstBreast = side === 'right' ? 'right' : 'left';
+  timer.updatedAt = Math.max(Date.now(), (Number(timer.updatedAt) || 0) + 1);
+  renderJournalTimersUI();
+  saveAppState();
+}
+
+export function switchFeedingToBothDuringTimer() {
+  const timer = store.appState.timers.feeding;
+  if (!timer) return;
+  const currentSide = timer.subtype === 'right' ? 'right' : 'left';
+  timer.firstBreast = currentSide;
+  timer.subtype = 'both';
+  timer.updatedAt = Math.max(Date.now(), (Number(timer.updatedAt) || 0) + 1);
+  renderJournalTimersUI();
+  saveAppState();
+  showToast(`Режим «Обе груди» • первая: ${currentSide === 'left' ? 'левая' : 'правая'}`);
 }
 
 export function setSolidsCategory(cat) {
@@ -395,12 +439,17 @@ export function toggleTimer(kind) {
       const sub = timer.subtype || 'left';
       let title = 'Кормление';
       let logType = 'feeding';
+      let firstBreastSaved;
       if (sub === 'left') {
         title = `Левая грудь (${durationMin} мин)`;
         timer.subtype = 'right';
       } else if (sub === 'right') {
         title = `Правая грудь (${durationMin} мин)`;
         timer.subtype = 'left';
+      } else if (sub === 'both') {
+        firstBreastSaved = timer.firstBreast === 'right' ? 'right' : 'left';
+        title = `${getBothBreastsLabel(firstBreastSaved)} (${durationMin} мин)`;
+        timer.firstBreast = firstBreastSaved === 'left' ? 'right' : 'left';
       } else if (sub === 'bottle') {
         const content = document.getElementById('feeding-bottle-content')?.value || 'Смесь';
         const ml = document.getElementById('feeding-amount-input')?.value || '';
@@ -409,7 +458,7 @@ export function toggleTimer(kind) {
         logType = 'feeding_solids';
         title = buildSolidsSummary();
       }
-      store.appState.journalLogs.unshift({
+      const newFeedEntry = {
         id: generateEntityId('log'),
         type: logType,
         subtype: sub,
@@ -419,7 +468,9 @@ export function toggleTimer(kind) {
         durationMin,
         author: getCurrentCaregiverName(),
         updatedAt: now
-      });
+      };
+      if (firstBreastSaved) newFeedEntry.firstBreast = firstBreastSaved;
+      store.appState.journalLogs.unshift(newFeedEntry);
     } else if (kind === 'sleep') {
       const sType = timer.sleepType || detectSleepTypeByHour(startTs);
       const sLabel = sType === 'night' ? 'Ночной сон' : 'Дневной сон';
@@ -489,6 +540,7 @@ export function openManualLogModal() {
   const submitBtn = document.getElementById('manual-log-submit-btn');
   const typeSel = document.getElementById('manual-log-type');
   const subSel = document.getElementById('manual-log-subtype');
+  const firstBreastSel = document.getElementById('manual-log-first-breast');
   const sleepSel = document.getElementById('manual-log-sleeptype');
   const pumpLeftInp = document.getElementById('manual-log-pump-left');
   const pumpRightInp = document.getElementById('manual-log-pump-right');
@@ -499,11 +551,18 @@ export function openManualLogModal() {
   const liveChk = document.getElementById('manual-log-live-timer');
   const warnEl = document.getElementById('manual-log-time-warning');
 
+  const timerFeedSub = store.appState.timers?.feeding?.subtype;
   if (idInp) idInp.value = '';
   if (titleEl) titleEl.textContent = 'Добавить запись в журнал';
   if (submitBtn) submitBtn.textContent = 'Добавить в журнал';
   if (typeSel) typeSel.value = 'feeding';
-  if (subSel) subSel.value = store.appState.timers?.feeding?.subtype === 'right' ? 'right' : 'left';
+  if (subSel) {
+    subSel.value = ['left', 'right', 'both', 'bottle'].includes(timerFeedSub) ? timerFeedSub : 'left';
+  }
+  if (firstBreastSel) {
+    const recFirst = store.appState.timers?.feeding?.firstBreast === 'right' ? 'right' : 'left';
+    firstBreastSel.value = recFirst;
+  }
   if (sleepSel) sleepSel.value = 'auto';
   if (pumpLeftInp) pumpLeftInp.value = '';
   if (pumpRightInp) pumpRightInp.value = '';
@@ -530,6 +589,7 @@ export function openEditJournalLogModal(logId) {
   const submitBtn = document.getElementById('manual-log-submit-btn');
   const typeSel = document.getElementById('manual-log-type');
   const subSel = document.getElementById('manual-log-subtype');
+  const firstBreastSel = document.getElementById('manual-log-first-breast');
   const sleepSel = document.getElementById('manual-log-sleeptype');
   const pumpLeftInp = document.getElementById('manual-log-pump-left');
   const pumpRightInp = document.getElementById('manual-log-pump-right');
@@ -545,6 +605,7 @@ export function openEditJournalLogModal(logId) {
   if (submitBtn) submitBtn.textContent = 'Сохранить изменения';
   if (typeSel) typeSel.value = log.type || 'feeding';
   if (subSel) subSel.value = log.subtype || 'general';
+  if (firstBreastSel) firstBreastSel.value = log.firstBreast === 'right' ? 'right' : 'left';
   if (sleepSel) sleepSel.value = log.sleepType || 'auto';
   if (pumpLeftInp) pumpLeftInp.value = log.leftMl ? String(log.leftMl) : '';
   if (pumpRightInp) pumpRightInp.value = log.rightMl ? String(log.rightMl) : '';
@@ -564,6 +625,15 @@ export function openEditJournalLogModal(logId) {
   openModal('modal-manual-log');
 }
 
+export function onManualLogSubtypeChange() {
+  const typeVal = document.getElementById('manual-log-type')?.value || 'feeding';
+  const subVal = document.getElementById('manual-log-subtype')?.value || 'left';
+  const firstWrap = document.getElementById('manual-log-first-breast-wrap');
+  if (firstWrap) {
+    firstWrap.classList.toggle('hidden', !(typeVal === 'feeding' && subVal === 'both'));
+  }
+}
+
 export function onManualLogTypeChange() {
   const typeVal = document.getElementById('manual-log-type')?.value || 'feeding';
   const isEditing = Boolean(document.getElementById('manual-log-id')?.value);
@@ -576,6 +646,7 @@ export function onManualLogTypeChange() {
   const noteInp = document.getElementById('manual-log-note');
 
   if (subWrap) subWrap.classList.toggle('hidden', typeVal !== 'feeding');
+  onManualLogSubtypeChange();
   if (sleepWrap) sleepWrap.classList.toggle('hidden', typeVal !== 'sleep');
   if (pumpWrap) pumpWrap.classList.toggle('hidden', typeVal !== 'pumping');
   if (liveWrap) liveWrap.classList.toggle('hidden', isEditing || !isTimerSupported);
@@ -688,6 +759,7 @@ export function saveManualLog(e) {
   const editId = document.getElementById('manual-log-id')?.value || '';
   const type = document.getElementById('manual-log-type')?.value || 'feeding';
   const subtype = document.getElementById('manual-log-subtype')?.value || 'general';
+  const firstBreast = document.getElementById('manual-log-first-breast')?.value === 'right' ? 'right' : 'left';
   const sleepTypeChoice = document.getElementById('manual-log-sleeptype')?.value || 'auto';
   const startVal = document.getElementById('manual-log-start')?.value;
   const endVal = document.getElementById('manual-log-end')?.value;
@@ -718,7 +790,10 @@ export function saveManualLog(e) {
       if (timerKey === 'feeding') {
         timer.subtype = type === 'feeding_solids'
           ? 'solids'
-          : (subtype === 'left' || subtype === 'right' || subtype === 'bottle' ? subtype : 'left');
+          : (['left', 'right', 'both', 'bottle'].includes(subtype) ? subtype : 'left');
+        if (timer.subtype === 'both') {
+          timer.firstBreast = firstBreast;
+        }
       } else if (timerKey === 'sleep') {
         timer.sleepType = sleepTypeChoice === 'auto' ? detectSleepTypeByHour(startTime) : sleepTypeChoice;
         autoAwakeLive = maybeAutoInsertAwakeGapBeforeSleep(startTime);
@@ -771,7 +846,15 @@ export function saveManualLog(e) {
   }
 
   const defaultLabels = {
-    feeding: subtype === 'left' ? 'Левая грудь' : subtype === 'right' ? 'Правая грудь' : subtype === 'bottle' ? 'Бутылочка' : 'Кормление',
+    feeding: subtype === 'left'
+      ? 'Левая грудь'
+      : subtype === 'right'
+        ? 'Правая грудь'
+        : subtype === 'both'
+          ? getBothBreastsLabel(firstBreast)
+          : subtype === 'bottle'
+            ? 'Бутылочка'
+            : 'Кормление',
     feeding_solids: 'Прикорм',
     sleep: resolvedSleepType === 'night' ? 'Ночной сон' : 'Дневной сон',
     awake: 'Бодрствование',
@@ -820,13 +903,18 @@ export function saveManualLog(e) {
         autoGenerated: type === 'awake' ? false : prevLog.autoGenerated,
         updatedAt: Date.now()
       };
+      if (type === 'feeding' && subtype === 'both') {
+        updatedLog.firstBreast = firstBreast;
+      } else {
+        delete updatedLog.firstBreast;
+      }
       store.appState.journalLogs[idx] = updatedLog;
       reconcileAutoAwakeAfterEdit(updatedLog, prevBounds);
     }
   } else {
     const now = Date.now();
     const newId = generateEntityId('log');
-    store.appState.journalLogs.unshift({
+    const newEntry = {
       id: newId,
       type,
       subtype: type === 'feeding' ? subtype : (type === 'feeding_solids' ? 'solids' : undefined),
@@ -838,7 +926,11 @@ export function saveManualLog(e) {
       ...(type === 'pumping' && pumpTotalMl > 0 ? { leftMl: pumpLeftMl, rightMl: pumpRightMl, totalMl: pumpTotalMl } : {}),
       author: getCurrentCaregiverName(),
       updatedAt: now
-    });
+    };
+    if (type === 'feeding' && subtype === 'both') {
+      newEntry.firstBreast = firstBreast;
+    }
+    store.appState.journalLogs.unshift(newEntry);
 
     if (type === 'sleep') {
       autoAwakeAdded = maybeAutoInsertAwakeGapBeforeSleep(startTime, newId);
@@ -953,12 +1045,24 @@ export function setRhythmDays(days) {
 
 export function renderJournalTimersUI() {
   const appState = store.appState;
-  const feedSub = appState.timers?.feeding?.subtype || 'left';
+  const feedTimer = appState.timers?.feeding || {};
+  const feedSub = feedTimer.subtype || 'left';
+  const firstBreast = feedTimer.firstBreast === 'right' ? 'right' : 'left';
+
   document.querySelectorAll('.feed-sub-btn').forEach(btn => {
     const isSel = btn.getAttribute('data-feed-sub') === feedSub;
     btn.className = isSel
       ? 'feed-sub-btn py-1.5 rounded-lg text-[11px] font-bold bg-rose-500 text-white transition'
       : 'feed-sub-btn py-1.5 rounded-lg text-[11px] font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition';
+  });
+
+  const bothWrap = document.getElementById('feeding-both-wrap');
+  if (bothWrap) bothWrap.classList.toggle('hidden', feedSub !== 'both');
+  document.querySelectorAll('.feed-first-breast-btn').forEach(btn => {
+    const isSel = btn.getAttribute('data-first-breast') === firstBreast;
+    btn.className = isSel
+      ? 'feed-first-breast-btn py-1 px-2 rounded-lg text-[11px] font-bold bg-rose-500 text-white transition'
+      : 'feed-first-breast-btn py-1 px-2 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 transition';
   });
 
   const bottleWrap = document.getElementById('feeding-bottle-wrap');
@@ -972,17 +1076,34 @@ export function renderJournalTimersUI() {
 
   const hintEl = document.getElementById('feeding-breast-hint');
   if (hintEl) {
-    const lastBreast = (appState.journalLogs || []).find(l => l.type === 'feeding' && (l.subtype === 'left' || l.subtype === 'right'));
-    if (lastBreast) {
-      const prevSide = lastBreast.subtype === 'left' ? 'левая' : 'правая';
-      const nextSub = lastBreast.subtype === 'left' ? 'right' : 'left';
-      const nextSide = nextSub === 'left' ? 'левая' : 'правая';
+    if (feedTimer.active && (feedSub === 'left' || feedSub === 'right')) {
+      const curLabel = feedSub === 'left' ? 'левая' : 'правая';
       hintEl.innerHTML = `
-        <span class="truncate">Прошлая: <strong>${prevSide}</strong> • Следующая: <strong>${nextSide} грудь</strong></span>
-        ${feedSub !== nextSub ? `<button type="button" onclick="setFeedingSubtype('${nextSub}')" class="px-2 py-0.5 rounded-lg bg-rose-500 text-white text-[10px] font-bold shrink-0">Выбрать</button>` : ''}
+        <span class="truncate">Сейчас: <strong>${curLabel} грудь</strong></span>
+        <button type="button" onclick="switchFeedingToBothDuringTimer()" class="px-2 py-0.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-[10px] font-bold shrink-0 transition">+ Вторая грудь</button>
       `;
+    } else if (feedTimer.active && feedSub === 'both') {
+      const firstLabel = firstBreast === 'right' ? 'правая → левая' : 'левая → правая';
+      hintEl.innerHTML = `<span class="truncate">Обе груди: <strong>${firstLabel}</strong></span>`;
     } else {
-      hintEl.innerHTML = `<span>Подсказка: чередуйте <strong>левую</strong> и <strong>правую</strong> грудь</span>`;
+      const lastBreast = (appState.journalLogs || []).find(l => l.type === 'feeding' && (l.subtype === 'left' || l.subtype === 'right' || l.subtype === 'both'));
+      if (lastBreast) {
+        const nextSub = getNextRecommendedBreast(appState);
+        const nextSide = nextSub === 'left' ? 'левая' : 'правая';
+        const prevSide = lastBreast.subtype === 'both'
+          ? (lastBreast.firstBreast === 'right' ? 'обе (с правой)' : 'обе (с левой)')
+          : (lastBreast.subtype === 'left' ? 'левая' : 'правая');
+        const alreadyAligned = feedSub === 'both' ? firstBreast === nextSub : feedSub === nextSub;
+        const chooseHandler = feedSub === 'both'
+          ? `setFeedingFirstBreast('${nextSub}')`
+          : `setFeedingSubtype('${nextSub}')`;
+        hintEl.innerHTML = `
+          <span class="truncate">Прошлая: <strong>${prevSide}</strong> • Начать с: <strong>${nextSide}</strong></span>
+          ${!alreadyAligned ? `<button type="button" onclick="${chooseHandler}" class="px-2 py-0.5 rounded-lg bg-rose-500 text-white text-[10px] font-bold shrink-0">Выбрать</button>` : ''}
+        `;
+      } else {
+        hintEl.innerHTML = `<span>Подсказка: чередуйте <strong>левую</strong> и <strong>правую</strong> грудь</span>`;
+      }
     }
   }
 
@@ -1007,14 +1128,14 @@ export function renderJournalTimersUI() {
   if (btnSleep) {
     btnSleep.textContent = appState.timers.sleep.active ? 'Малыш проснулся' : 'Малыш уснул';
     btnSleep.className = appState.timers.sleep.active
-      ? 'w-full min-h-[40px] py-2 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-xs font-bold transition animate-pulse'
-      : 'w-full min-h-[40px] py-2 rounded-xl bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-bold transition';
+      ? 'w-full min-h-[42px] py-2 px-2 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-xs font-bold transition animate-pulse mt-auto'
+      : 'w-full min-h-[42px] py-2 px-2 rounded-xl bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-bold transition mt-auto';
   }
   if (btnWalk) {
     btnWalk.textContent = appState.timers.walk.active ? 'Завершить прогулку' : 'Начать прогулку';
     btnWalk.className = appState.timers.walk.active
-      ? 'w-full min-h-[40px] py-2 rounded-xl bg-slate-900 dark:bg-emerald-600 text-white text-xs font-bold transition animate-pulse'
-      : 'w-full min-h-[40px] py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition';
+      ? 'w-full min-h-[42px] py-2 px-2 rounded-xl bg-slate-900 dark:bg-emerald-600 text-white text-xs font-bold transition animate-pulse mt-auto'
+      : 'w-full min-h-[42px] py-2 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition mt-auto';
   }
 
   updateLiveTimersClock();
@@ -1563,7 +1684,7 @@ export function computeDaySummaryMetrics(appState, dayStart, dayEnd, isToday = f
       solidsFeedCount++;
     } else if (l.subtype === 'bottle') {
       bottleFeedCount++;
-    } else if (l.subtype === 'left' || l.subtype === 'right') {
+    } else if (l.subtype === 'left' || l.subtype === 'right' || l.subtype === 'both') {
       breastFeedCount++;
     } else {
       otherFeedCount++;

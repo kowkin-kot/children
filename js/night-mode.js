@@ -2,7 +2,13 @@
 
 import { store, computeHereAndNowMetrics, getCurrentCaregiverName } from './state.js';
 import { escapeHtml, formatMinutesHuman, formatClockHHMM, lockScrollForOverlay, unlockScrollForOverlay } from './utils.js';
-import { setFeedingSubtype, toggleTimer, addQuickCareLog } from './tabs/journal.js';
+import {
+  setFeedingSubtype,
+  setFeedingFirstBreast,
+  getNextRecommendedBreast,
+  toggleTimer,
+  addQuickCareLog
+} from './tabs/journal.js';
 
 let isNightModeOpen = false;
 let nightDimLevel = 0; // 0 = стандартный тёплый, 1 = приглушённый, 2 = ультра-тёмный
@@ -80,6 +86,11 @@ export function nightSelectFeedingSubtype(sub) {
   renderNightMode();
 }
 
+export function nightSelectFirstBreast(side) {
+  setFeedingFirstBreast(side);
+  renderNightMode();
+}
+
 export function nightToggleTimer(kind) {
   toggleTimer(kind);
   renderNightMode();
@@ -119,23 +130,36 @@ export function renderNightMode() {
   if (!overlay) return;
 
   const appState = store.appState;
-  const feedTimer = appState.timers?.feeding || { active: false, subtype: 'left' };
+  const feedTimer = appState.timers?.feeding || { active: false, subtype: 'left', firstBreast: 'left' };
   const sleepTimer = appState.timers?.sleep || { active: false, sleepType: 'night' };
-  const feedSub = feedTimer.subtype === 'right' || feedTimer.subtype === 'bottle' ? feedTimer.subtype : 'left';
+  const feedSub = ['left', 'right', 'both', 'bottle'].includes(feedTimer.subtype) ? feedTimer.subtype : 'left';
+  const firstBreast = feedTimer.firstBreast === 'right' ? 'right' : 'left';
   const metrics = computeHereAndNowMetrics();
   const caregiver = getCurrentCaregiverName();
 
   // Определяем прошлую и рекомендуемую грудь
-  const lastBreast = (appState.journalLogs || []).find(l => l.type === 'feeding' && (l.subtype === 'left' || l.subtype === 'right'));
-  const recommendedBreast = lastBreast ? (lastBreast.subtype === 'left' ? 'right' : 'left') : 'left';
+  const lastBreast = (appState.journalLogs || []).find(
+    l => l.type === 'feeding' && (l.subtype === 'left' || l.subtype === 'right' || l.subtype === 'both')
+  );
+  const recommendedBreast = getNextRecommendedBreast(appState);
+  const lastBreastLabel = lastBreast
+    ? (lastBreast.subtype === 'both'
+      ? (lastBreast.firstBreast === 'right' ? 'обе (с правой)' : 'обе (с левой)')
+      : (lastBreast.subtype === 'left' ? 'левая' : 'правая'))
+    : '';
   const lastBreastText = lastBreast
-    ? `Прошлая: ${lastBreast.subtype === 'left' ? 'левая' : 'правая'} (${formatClockHHMM(lastBreast.startTime)})`
+    ? `Прошлая: ${lastBreastLabel} (${formatClockHHMM(lastBreast.startTime)})`
     : 'Начните с любой груди';
 
   const dimOpacityCls = nightDimLevel === 2 ? 'opacity-45' : nightDimLevel === 1 ? 'opacity-70' : 'opacity-100';
   const dimLabel = nightDimLevel === 2 ? 'Ультра-тёмный' : nightDimLevel === 1 ? 'Приглушённый' : 'Тёплый';
 
-  const feedLabelMap = { left: 'Левая грудь', right: 'Правая грудь', bottle: 'Бутылочка' };
+  const feedLabelMap = {
+    left: 'Левая грудь',
+    right: 'Правая грудь',
+    both: firstBreast === 'right' ? 'Обе груди: правая → левая' : 'Обе груди: левая → правая',
+    bottle: 'Бутылочка'
+  };
   const sinceFeedText = feedTimer.active
     ? 'Кормление идёт сейчас'
     : metrics.sinceFeedMin !== null
@@ -152,9 +176,9 @@ export function renderNightMode() {
     const isSel = feedSub === key;
     const isRec = (key === 'left' || key === 'right') && recommendedBreast === key;
     return `
-      <button type="button" onclick="nightSelectFeedingSubtype('${key}')" class="relative flex-1 min-h-[56px] px-2 py-2.5 rounded-2xl border text-center transition active:scale-[0.98] ${isSel ? 'bg-[#361c11] border-[#b06b3d] text-[#f0ba8a]' : 'bg-[#120806] border-[#29150d] text-[#8f6343]'}">
-        <div class="text-xs sm:text-sm font-extrabold leading-tight">${title}</div>
-        ${isRec ? '<div class="text-[10px] font-semibold text-[#c97e46] mt-0.5">следующая</div>' : ''}
+      <button type="button" onclick="nightSelectFeedingSubtype('${key}')" class="relative flex-1 min-h-[54px] px-1.5 py-2 rounded-2xl border text-center transition active:scale-[0.98] ${isSel ? 'bg-[#361c11] border-[#b06b3d] text-[#f0ba8a]' : 'bg-[#120806] border-[#29150d] text-[#8f6343]'}">
+        <div class="text-xs font-extrabold leading-tight">${title}</div>
+        ${isRec ? '<div class="text-[9px] font-semibold text-[#c97e46] mt-0.5">след.</div>' : ''}
       </button>
     `;
   };
@@ -196,11 +220,21 @@ export function renderNightMode() {
       <!-- Нижняя зона под один большой палец -->
       <div class="space-y-3 mt-auto">
         <!-- Выбор груди / бутылочки -->
-        <div class="flex items-center gap-2">
-          ${subBtn('left', 'Левая грудь')}
-          ${subBtn('right', 'Правая грудь')}
-          ${subBtn('bottle', 'Бутылочка')}
+        <div class="grid grid-cols-4 gap-1.5">
+          ${subBtn('left', 'Левая')}
+          ${subBtn('right', 'Правая')}
+          ${subBtn('both', 'Обе')}
+          ${subBtn('bottle', 'Бутыл.')}
         </div>
+        ${feedSub === 'both' ? `
+          <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[#160a06] border border-[#2c170e]">
+            <span class="text-[11px] font-semibold text-[#a8754e] shrink-0">Первая грудь:</span>
+            <div class="grid grid-cols-2 gap-1.5 flex-1 max-w-[200px]">
+              <button type="button" onclick="nightSelectFirstBreast('left')" class="min-h-[36px] px-2 py-1.5 rounded-xl border text-[11px] font-bold transition ${firstBreast === 'left' ? 'bg-[#361c11] border-[#b06b3d] text-[#f0ba8a]' : 'bg-[#110705] border-[#26130b] text-[#8f6343]'}">Левая</button>
+              <button type="button" onclick="nightSelectFirstBreast('right')" class="min-h-[36px] px-2 py-1.5 rounded-xl border text-[11px] font-bold transition ${firstBreast === 'right' ? 'bg-[#361c11] border-[#b06b3d] text-[#f0ba8a]' : 'bg-[#110705] border-[#26130b] text-[#8f6343]'}">Правая</button>
+            </div>
+          </div>
+        ` : ''}
 
         <!-- Крупная кнопка Кормления -->
         <button type="button" onclick="nightToggleTimer('feeding')" class="w-full min-h-[76px] px-5 py-4 rounded-3xl border flex items-center justify-between gap-3 transition active:scale-[0.98] ${feedTimer.active ? 'bg-[#4a2011] border-[#d47a46] text-[#ffd4ad]' : 'bg-[#21100a] border-[#422215] text-[#e3a878]'}">
