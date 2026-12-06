@@ -289,9 +289,9 @@
     <!-- ==================== ВКЛАДКА 2: ЖУРНАЛ И 24-ЧАСОВАЯ АНАЛИТИКА ==================== -->
     <section id="tab-journal" class="tab-section hidden space-y-4 animate-fade-in">
       <!-- Живые таймеры -->
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div class="grid grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-3">
         <!-- Таймер кормления -->
-        <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-4 space-y-3 shadow-2xs">
+        <div class="col-span-2 md:col-span-1 bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-4 space-y-3 shadow-2xs">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
               <span class="w-8 h-8 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-500 flex items-center justify-center">
@@ -302,11 +302,23 @@
             <span id="timer-feeding-display" class="font-mono font-bold text-base text-rose-500">00:00</span>
           </div>
 
-          <div class="grid grid-cols-4 gap-1">
+          <div class="grid grid-cols-5 gap-1">
             <button type="button" onclick="setFeedingSubtype('left')" data-feed-sub="left" class="feed-sub-btn py-1.5 rounded-lg text-[11px] font-bold bg-rose-500 text-white transition">Левая</button>
             <button type="button" onclick="setFeedingSubtype('right')" data-feed-sub="right" class="feed-sub-btn py-1.5 rounded-lg text-[11px] font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition">Правая</button>
+            <button type="button" onclick="setFeedingSubtype('both')" data-feed-sub="both" class="feed-sub-btn py-1.5 rounded-lg text-[11px] font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition">Обе</button>
             <button type="button" onclick="setFeedingSubtype('bottle')" data-feed-sub="bottle" class="feed-sub-btn py-1.5 rounded-lg text-[11px] font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition">Бутыл.</button>
             <button type="button" onclick="setFeedingSubtype('solids')" data-feed-sub="solids" class="feed-sub-btn py-1.5 rounded-lg text-[11px] font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition">Прикорм</button>
+          </div>
+
+          <!-- Выбор первой груди при кормлении обеими -->
+          <div id="feeding-both-wrap" class="hidden">
+            <div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-warmgray/75 dark:bg-slate-800/80 border border-stone-200/70 dark:border-slate-700">
+              <span class="text-[11px] font-semibold text-slate-600 dark:text-slate-300 shrink-0 pl-0.5">Первая грудь:</span>
+              <div class="grid grid-cols-2 gap-1 flex-1 max-w-[190px]">
+                <button type="button" onclick="setFeedingFirstBreast('left')" data-first-breast="left" class="feed-first-breast-btn py-1 px-2 rounded-lg text-[11px] font-bold bg-rose-500 text-white transition">Левая</button>
+                <button type="button" onclick="setFeedingFirstBreast('right')" data-first-breast="right" class="feed-first-breast-btn py-1 px-2 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 transition">Правая</button>
+              </div>
+            </div>
           </div>
 
           <!-- Поля для бутылочки -->
@@ -420,38 +432,40 @@
         </div>
 
         <!-- Таймер сна -->
-        <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-4 space-y-3 shadow-2xs">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-500 flex items-center justify-center shrink-0">
-                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-              </span>
-              <span class="font-display font-bold text-sm text-slate-900 dark:text-slate-100">Сон</span>
-              <button type="button" id="sleep-type-badge" onclick="toggleActiveSleepType()" title="Определяется автоматически по времени включения (19:00–07:00 — ночной, 07:00–19:00 — дневной)" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 transition truncate">
+        <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-3 sm:p-4 flex flex-col justify-between gap-2.5 sm:gap-3 shadow-2xs min-w-0">
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-1.5">
+              <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                <span class="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-500 flex items-center justify-center shrink-0">
+                  <svg class="w-3.5 h-3.5 sm:w-4 sm:h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+                </span>
+                <span class="font-display font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 truncate">Сон</span>
+              </div>
+              <span id="timer-sleep-display" class="font-mono font-bold text-sm sm:text-base text-indigo-500 tabular-nums shrink-0">00:00</span>
+            </div>
+            <div>
+              <button type="button" id="sleep-type-badge" onclick="toggleActiveSleepType()" title="Определяется автоматически по времени включения (19:00–07:00 — ночной, 07:00–19:00 — дневной)" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 transition truncate max-w-full">
                 Дневной сон
               </button>
             </div>
-            <span id="timer-sleep-display" class="font-mono font-bold text-base text-indigo-500 shrink-0">00:00</span>
           </div>
-          <p id="sleep-last-info" class="text-[11px] text-slate-500 dark:text-slate-400">Отслеживайте дневные и ночные сны малыша</p>
-          <button type="button" id="btn-toggle-sleep" onclick="toggleTimer('sleep')" class="w-full min-h-[40px] py-2 rounded-xl bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-bold transition">
+          <button type="button" id="btn-toggle-sleep" onclick="toggleTimer('sleep')" class="w-full min-h-[42px] py-2 px-2 rounded-xl bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-bold transition mt-auto">
             Малыш уснул
           </button>
         </div>
 
         <!-- Таймер прогулки -->
-        <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-4 space-y-3 shadow-2xs">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
-                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-3 sm:p-4 flex flex-col justify-between gap-2.5 sm:gap-3 shadow-2xs min-w-0">
+          <div class="flex items-center justify-between gap-1.5">
+            <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+              <span class="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center shrink-0">
+                <svg class="w-3.5 h-3.5 sm:w-4 sm:h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
               </span>
-              <span class="font-display font-bold text-sm text-slate-900 dark:text-slate-100">Прогулка</span>
+              <span class="font-display font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 truncate">Прогулка</span>
             </div>
-            <span id="timer-walk-display" class="font-mono font-bold text-base text-emerald-600">00:00</span>
+            <span id="timer-walk-display" class="font-mono font-bold text-sm sm:text-base text-emerald-600 tabular-nums shrink-0">00:00</span>
           </div>
-          <p class="text-[11px] text-slate-500 dark:text-slate-400">Свежий воздух и дневной свет для здорового ритма</p>
-          <button type="button" id="btn-toggle-walk" onclick="toggleTimer('walk')" class="w-full min-h-[40px] py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition">
+          <button type="button" id="btn-toggle-walk" onclick="toggleTimer('walk')" class="w-full min-h-[42px] py-2 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition mt-auto">
             Начать прогулку
           </button>
         </div>
@@ -1277,11 +1291,20 @@
 
         <div id="manual-log-subtype-wrap">
           <label for="manual-log-subtype" class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Способ кормления</label>
-          <select id="manual-log-subtype" class="w-full px-3 py-2.5 rounded-xl bg-warmgray dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs font-semibold">
+          <select id="manual-log-subtype" onchange="onManualLogSubtypeChange()" class="w-full px-3 py-2.5 rounded-xl bg-warmgray dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs font-semibold">
             <option value="left">Левая грудь</option>
             <option value="right">Правая грудь</option>
+            <option value="both">Обе груди</option>
             <option value="bottle">Бутылочка (смесь / сцеж. молоко)</option>
             <option value="general">Кормление (общее)</option>
+          </select>
+        </div>
+
+        <div id="manual-log-first-breast-wrap" class="hidden">
+          <label for="manual-log-first-breast" class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Какая грудь была первой</label>
+          <select id="manual-log-first-breast" class="w-full px-3 py-2.5 rounded-xl bg-warmgray dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs font-semibold">
+            <option value="left">Сначала левая (потом правая)</option>
+            <option value="right">Сначала правая (потом левая)</option>
           </select>
         </div>
 
