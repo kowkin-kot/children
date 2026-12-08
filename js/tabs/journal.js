@@ -102,7 +102,7 @@ function createAutoAwakeLog(gapStart, gapEnd) {
 }
 
 // Автоматически добавляет «Бодрствование» между предыдущим событием и началом сна (например, кормление 10:00–10:15 и сон с 10:20 -> бодрствование 10:15–10:20)
-function maybeAutoInsertAwakeGapBeforeSleep(sleepStart, excludeSleepId = '') {
+export function maybeAutoInsertAwakeGapBeforeSleep(sleepStart, excludeSleepId = '') {
   const logs = store.appState.journalLogs || [];
   if (!sleepStart || logs.length === 0) return null;
 
@@ -134,7 +134,7 @@ function maybeAutoInsertAwakeGapBeforeSleep(sleepStart, excludeSleepId = '') {
 }
 
 // Если пользователь добавил активность (например, кормление 10:00–10:15), а сон с 10:20 уже есть в журнале, также заполняем промежуток бодрствованием
-function maybeAutoInsertAwakeGapBeforeNextSleep(activityEnd, excludeActivityId = '') {
+export function maybeAutoInsertAwakeGapBeforeNextSleep(activityEnd, excludeActivityId = '') {
   const logs = store.appState.journalLogs || [];
   if (!activityEnd || logs.length === 0) return null;
 
@@ -3649,6 +3649,9 @@ export function renderJournalDayStats() {
   statsEl.innerHTML = `
     <button type="button" onclick="openManualLogModal()" title="Добавить запись вручную" aria-label="Добавить запись вручную" class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-rose-500 hover:bg-rose-600 text-white shadow-2xs active:scale-[0.95] transition cursor-pointer shrink-0">
       <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+    </button>
+    <button type="button" onclick="openVoiceJournalModal()" title="Голосовой ввод в журнал" aria-label="Голосовой ввод" class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-slate-800 dark:bg-slate-700 hover:bg-slate-900 dark:hover:bg-slate-600 text-white shadow-2xs active:scale-[0.95] transition cursor-pointer shrink-0">
+      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
     </button>
     <button type="button" onclick="openJournalMetricDetail('feeding', '${safeDateIso}')" title="Нажмите, чтобы посмотреть детали кормлений" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-300 border border-rose-200/60 dark:border-rose-800/50 font-semibold active:scale-[0.97] transition cursor-pointer">
       <span>Кормлений: ${summary.feedCount}</span>

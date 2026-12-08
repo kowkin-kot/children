@@ -17,6 +17,21 @@ export function createDefaultState(babyName = '', babyDob = '') {
     weekRangeEnd: 16,
     completedMilestones: {},
     milestoneUpdatedAt: {},
+    dailyExercises: {},
+    dailyExercisesUpdatedAt: {},
+    homeSafetyChecked: {},
+    homeSafetyUpdatedAt: {},
+    wardrobeSizes: {
+      clothing: '',
+      shoe: '',
+      hat: '',
+      diaper: '',
+      note: '',
+      updatedAt: 0
+    },
+    packingChecked: {},
+    packingUpdatedAt: {},
+    packingCustomItems: [],
     timers: {
       feeding: { active: false, startTime: null, subtype: 'left', firstBreast: 'left', updatedAt: 0 },
       sleep: { active: false, startTime: null, sleepType: 'day', updatedAt: 0 },
@@ -47,7 +62,8 @@ export function createDefaultState(babyName = '', babyDob = '') {
       diary: {},
       growth: {},
       milkBank: {},
-      visits: {}
+      visits: {},
+      packing: {}
     },
     notifications: {
       feeding: true,
@@ -438,6 +454,39 @@ export function mergeStateWithDefaults(rawState) {
     milestoneUpdatedAt: rawState.milestoneUpdatedAt && typeof rawState.milestoneUpdatedAt === 'object'
       ? { ...rawState.milestoneUpdatedAt }
       : {},
+    dailyExercises: (() => {
+      const out = {};
+      const rawMap = rawState.dailyExercises;
+      if (rawMap && typeof rawMap === 'object') {
+        const cutoffD = new Date();
+        cutoffD.setDate(cutoffD.getDate() - 90);
+        const cutoffIso = `${cutoffD.getFullYear()}-${String(cutoffD.getMonth() + 1).padStart(2, '0')}-${String(cutoffD.getDate()).padStart(2, '0')}`;
+        for (const [k, v] of Object.entries(rawMap)) {
+          if (!v || typeof k !== 'string') continue;
+          const datePart = k.slice(0, 10);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(datePart) && datePart < cutoffIso) continue;
+          out[k] = true;
+        }
+      }
+      return out;
+    })(),
+    dailyExercisesUpdatedAt: (() => {
+      const out = {};
+      const rawMap = rawState.dailyExercisesUpdatedAt;
+      if (rawMap && typeof rawMap === 'object') {
+        const cutoffD = new Date();
+        cutoffD.setDate(cutoffD.getDate() - 90);
+        const cutoffIso = `${cutoffD.getFullYear()}-${String(cutoffD.getMonth() + 1).padStart(2, '0')}-${String(cutoffD.getDate()).padStart(2, '0')}`;
+        for (const [k, v] of Object.entries(rawMap)) {
+          const ts = Number(v);
+          if (!Number.isFinite(ts) || ts <= 0 || typeof k !== 'string') continue;
+          const datePart = k.slice(0, 10);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(datePart) && datePart < cutoffIso) continue;
+          out[k] = ts;
+        }
+      }
+      return out;
+    })(),
     journalLogs: mergedJournalLogs,
     milkBank: Array.isArray(rawState.milkBank)
       ? rawState.milkBank
@@ -521,12 +570,60 @@ export function mergeStateWithDefaults(rawState) {
       }
       return out;
     })(),
+    homeSafetyChecked: (() => {
+      const out = {};
+      const rawMap = rawState.homeSafetyChecked;
+      if (rawMap && typeof rawMap === 'object') {
+        for (const [k, v] of Object.entries(rawMap)) {
+          if (v && typeof k === 'string') out[k] = true;
+        }
+      }
+      return out;
+    })(),
+    homeSafetyUpdatedAt: rawState.homeSafetyUpdatedAt && typeof rawState.homeSafetyUpdatedAt === 'object'
+      ? { ...rawState.homeSafetyUpdatedAt }
+      : {},
+    wardrobeSizes: (() => {
+      const rawW = rawState.wardrobeSizes && typeof rawState.wardrobeSizes === 'object' ? rawState.wardrobeSizes : {};
+      return {
+        clothing: typeof rawW.clothing === 'string' ? rawW.clothing.slice(0, 30) : '',
+        shoe: typeof rawW.shoe === 'string' ? rawW.shoe.slice(0, 30) : '',
+        hat: typeof rawW.hat === 'string' ? rawW.hat.slice(0, 30) : '',
+        diaper: typeof rawW.diaper === 'string' ? rawW.diaper.slice(0, 30) : '',
+        note: typeof rawW.note === 'string' ? rawW.note.slice(0, 140) : '',
+        updatedAt: Number(rawW.updatedAt) || 0
+      };
+    })(),
+    packingChecked: (() => {
+      const out = {};
+      const rawMap = rawState.packingChecked;
+      if (rawMap && typeof rawMap === 'object') {
+        for (const [k, v] of Object.entries(rawMap)) {
+          if (v && typeof k === 'string') out[k] = true;
+        }
+      }
+      return out;
+    })(),
+    packingUpdatedAt: rawState.packingUpdatedAt && typeof rawState.packingUpdatedAt === 'object'
+      ? { ...rawState.packingUpdatedAt }
+      : {},
+    packingCustomItems: Array.isArray(rawState.packingCustomItems)
+      ? rawState.packingCustomItems
+        .filter(it => it && typeof it === 'object' && typeof it.id === 'string' && typeof it.listId === 'string' && typeof it.text === 'string' && it.text.trim())
+        .map(it => ({
+          id: it.id.slice(0, 60),
+          listId: it.listId.slice(0, 30),
+          text: it.text.trim().slice(0, 120),
+          updatedAt: Number(it.updatedAt) || 0
+        }))
+      : [],
     deletedIds: {
       journal: pruneTombstones(rawState.deletedIds?.journal),
       diary: pruneTombstones(rawState.deletedIds?.diary),
       growth: pruneTombstones(rawState.deletedIds?.growth),
       milkBank: pruneTombstones(rawState.deletedIds?.milkBank),
-      visits: pruneTombstones(rawState.deletedIds?.visits)
+      visits: pruneTombstones(rawState.deletedIds?.visits),
+      packing: pruneTombstones(rawState.deletedIds?.packing)
     }
   };
 }
@@ -553,7 +650,20 @@ export function getStateRecordCount(rawState) {
     ? Object.values(norm.solidsMatrix).filter(s => s && s.tried).length
     : 0;
   const milkBankCount = Array.isArray(norm.milkBank) ? norm.milkBank.length : 0;
-  return journalCount + diaryCount + growthCount + milestonesCount + teethCount + vaccinesCount + checkupsCount + customVisitsCount + solidsCount + milkBankCount;
+  const dailyExercisesCount = norm.dailyExercises && typeof norm.dailyExercises === 'object'
+    ? Object.values(norm.dailyExercises).filter(Boolean).length
+    : 0;
+  const safetyCount = norm.homeSafetyChecked && typeof norm.homeSafetyChecked === 'object'
+    ? Object.values(norm.homeSafetyChecked).filter(Boolean).length
+    : 0;
+  const packingCount = (norm.packingChecked && typeof norm.packingChecked === 'object'
+    ? Object.values(norm.packingChecked).filter(Boolean).length
+    : 0) + (Array.isArray(norm.packingCustomItems) ? norm.packingCustomItems.length : 0);
+  const hasWardrobe = Boolean(
+    norm.wardrobeSizes &&
+    (norm.wardrobeSizes.clothing || norm.wardrobeSizes.shoe || norm.wardrobeSizes.hat || norm.wardrobeSizes.diaper || norm.wardrobeSizes.note)
+  ) ? 1 : 0;
+  return journalCount + diaryCount + growthCount + milestonesCount + teethCount + vaccinesCount + checkupsCount + customVisitsCount + solidsCount + milkBankCount + dailyExercisesCount + safetyCount + packingCount + hasWardrobe;
 }
 
 // Безопасное объединение нескольких состояний (от более старого к более новому) без потери записей
@@ -590,6 +700,15 @@ export function mergeAccountStates(statesList) {
   const growthMap = new Map();
   const milestones = {};
   const milestoneUpdatedAt = {};
+  const dailyExercises = {};
+  const dailyExercisesUpdatedAt = {};
+  const homeSafetyChecked = {};
+  const homeSafetyUpdatedAt = {};
+  const packingChecked = {};
+  const packingUpdatedAt = {};
+  const packingCustomMap = new Map();
+  let wardrobeWinner = latestNorm.wardrobeSizes || { clothing: '', shoe: '', hat: '', diaper: '', note: '', updatedAt: 0 };
+  let bestWardrobeTs = Number(wardrobeWinner.updatedAt) || -1;
   const teethMap = {};
   const vaccinesMap = {};
   const checkupsMap = {};
@@ -607,7 +726,8 @@ export function mergeAccountStates(statesList) {
     diary: {},
     growth: {},
     milkBank: {},
-    visits: {}
+    visits: {},
+    packing: {}
   };
   const mergedTimers = {
     feeding: { ...(normalizedList[0].norm.timers?.feeding || {}) },
@@ -642,7 +762,7 @@ export function mergeAccountStates(statesList) {
       uiWinner = norm;
     }
 
-    for (const cat of ['journal', 'diary', 'growth', 'milkBank', 'visits']) {
+    for (const cat of ['journal', 'diary', 'growth', 'milkBank', 'visits', 'packing']) {
       for (const [delId, delTs] of Object.entries(norm.deletedIds?.[cat] || {})) {
         const tsNum = Number(delTs) || 0;
         if (tsNum > (mergedDeletedIds[cat][delId] || 0)) {
@@ -707,6 +827,69 @@ export function mergeAccountStates(statesList) {
         else delete milestones[k];
       } else if (curMts === 0 && prevMts === 0 && val) {
         milestones[k] = true;
+      }
+    }
+    const allDailyExKeys = new Set([
+      ...Object.keys(norm.dailyExercises || {}),
+      ...Object.keys(norm.dailyExercisesUpdatedAt || {})
+    ]);
+    for (const k of allDailyExKeys) {
+      const curTs = Number(norm.dailyExercisesUpdatedAt?.[k]) || 0;
+      const prevTs = Number(dailyExercisesUpdatedAt[k]) || 0;
+      const val = Boolean(norm.dailyExercises?.[k]);
+      if (curTs > prevTs) {
+        dailyExercisesUpdatedAt[k] = curTs;
+        if (val) dailyExercises[k] = true;
+        else delete dailyExercises[k];
+      } else if (curTs === 0 && prevTs === 0 && val) {
+        dailyExercises[k] = true;
+      }
+    }
+    const allSafetyKeys = new Set([
+      ...Object.keys(norm.homeSafetyChecked || {}),
+      ...Object.keys(norm.homeSafetyUpdatedAt || {})
+    ]);
+    for (const k of allSafetyKeys) {
+      const curTs = Number(norm.homeSafetyUpdatedAt?.[k]) || 0;
+      const prevTs = Number(homeSafetyUpdatedAt[k]) || 0;
+      const val = Boolean(norm.homeSafetyChecked?.[k]);
+      if (curTs > prevTs) {
+        homeSafetyUpdatedAt[k] = curTs;
+        if (val) homeSafetyChecked[k] = true;
+        else delete homeSafetyChecked[k];
+      } else if (curTs === 0 && prevTs === 0 && val) {
+        homeSafetyChecked[k] = true;
+      }
+    }
+    const allPackingKeys = new Set([
+      ...Object.keys(norm.packingChecked || {}),
+      ...Object.keys(norm.packingUpdatedAt || {})
+    ]);
+    for (const k of allPackingKeys) {
+      const curTs = Number(norm.packingUpdatedAt?.[k]) || 0;
+      const prevTs = Number(packingUpdatedAt[k]) || 0;
+      const val = Boolean(norm.packingChecked?.[k]);
+      if (curTs > prevTs) {
+        packingUpdatedAt[k] = curTs;
+        if (val) packingChecked[k] = true;
+        else delete packingChecked[k];
+      } else if (curTs === 0 && prevTs === 0 && val) {
+        packingChecked[k] = true;
+      }
+    }
+    for (const pkItem of norm.packingCustomItems || []) {
+      if (!pkItem || !pkItem.id) continue;
+      const prev = packingCustomMap.get(pkItem.id);
+      if (!prev || (Number(pkItem.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) {
+        packingCustomMap.set(pkItem.id, pkItem);
+      }
+    }
+    if (norm.wardrobeSizes && typeof norm.wardrobeSizes === 'object') {
+      const wTs = Number(norm.wardrobeSizes.updatedAt) || 0;
+      const hasVal = Boolean(norm.wardrobeSizes.clothing || norm.wardrobeSizes.shoe || norm.wardrobeSizes.hat || norm.wardrobeSizes.diaper || norm.wardrobeSizes.note);
+      if (wTs > bestWardrobeTs || (bestWardrobeTs <= 0 && hasVal)) {
+        bestWardrobeTs = wTs;
+        wardrobeWinner = { ...norm.wardrobeSizes };
       }
     }
     for (const [k, val] of Object.entries(norm.teethMap || {})) {
@@ -903,6 +1086,13 @@ export function mergeAccountStates(statesList) {
     })
     .sort((a, b) => `${a.date || ''} ${a.time || ''}`.localeCompare(`${b.date || ''} ${b.time || ''}`));
 
+  const finalPackingCustomItems = Array.from(packingCustomMap.values())
+    .filter(it => {
+      const delTs = mergedDeletedIds.packing[it.id] || 0;
+      const itemTs = Number(it.updatedAt) || 0;
+      return delTs <= itemTs;
+    });
+
   // Если таймер активен на одном из устройств, но другой родитель уже сохранил завершённое событие с тем же временем начала (или более поздний сон) — закрываем устаревший таймер
   const timerLogMatchers = {
     sleep: l => l.type === 'sleep',
@@ -959,6 +1149,14 @@ export function mergeAccountStates(statesList) {
     deletedIds: mergedDeletedIds,
     completedMilestones: milestones,
     milestoneUpdatedAt,
+    dailyExercises,
+    dailyExercisesUpdatedAt,
+    homeSafetyChecked,
+    homeSafetyUpdatedAt,
+    wardrobeSizes: wardrobeWinner,
+    packingChecked,
+    packingUpdatedAt,
+    packingCustomItems: finalPackingCustomItems,
     solidsMatrix,
     customSolidsFoods: Array.from(customSolidsMap.values()),
     familyMembers: Array.from(familyMembersSet),

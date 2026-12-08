@@ -473,10 +473,17 @@
 
       <!-- Быстрые отметки ухода и ручной ввод -->
       <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-4 space-y-3 shadow-2xs">
-        <button type="button" onclick="openManualLogModal()" class="w-full min-h-[46px] px-4 py-3 rounded-2xl bg-gradient-to-r from-rose-500 to-amber-500 hover:from-rose-600 hover:to-amber-600 text-white text-xs sm:text-sm font-extrabold shadow-sm flex items-center justify-center gap-2 transition active:scale-[0.99]">
-          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-          <span>Добавить вручную: кормление, прикорм, сон, уход</span>
-        </button>
+        <div class="flex items-stretch gap-2">
+          <button type="button" onclick="openManualLogModal()" class="flex-1 min-w-0 min-h-[46px] px-3.5 sm:px-4 py-3 rounded-2xl bg-gradient-to-r from-rose-500 to-amber-500 hover:from-rose-600 hover:to-amber-600 text-white text-xs sm:text-sm font-extrabold shadow-sm flex items-center justify-center gap-2 transition active:scale-[0.99]">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+            <span class="truncate sm:hidden">Добавить вручную</span>
+            <span class="hidden sm:inline truncate">Добавить вручную: кормление, прикорм, сон, уход</span>
+          </button>
+          <button type="button" onclick="openVoiceJournalModal()" title="Голосовой ввод событий в журнал" aria-label="Голосовой ввод" class="min-h-[46px] px-3.5 sm:px-4 py-3 rounded-2xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs sm:text-sm font-extrabold shadow-sm flex items-center justify-center gap-2 transition active:scale-[0.98] shrink-0">
+            <svg class="w-4 h-4 shrink-0 text-rose-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+            <span>Голосом</span>
+          </button>
+        </div>
 
         <h3 class="font-display font-bold text-sm text-slate-900 dark:text-slate-100 pt-0.5">Быстрые отметки ухода</h3>
         <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
@@ -662,34 +669,77 @@
 
     <!-- ==================== ВКЛАДКА 5: СОВЕТЫ ПО ВОСПИТАНИЮ И SOS ==================== -->
     <section id="tab-symptoms" class="tab-section hidden space-y-4 animate-fade-in">
-      <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-4 sm:p-5 space-y-3 shadow-2xs">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <div class="flex items-center gap-2">
-              <h2 class="font-display font-extrabold text-base sm:text-lg text-slate-900 dark:text-slate-100">Советы по воспитанию и SOS (0–5 лет)</h2>
-              <span id="advice-count-badge" class="px-2 py-0.5 rounded-full bg-warmgray dark:bg-slate-800 text-[11px] font-bold text-slate-500 dark:text-slate-400">42 из 42</span>
-            </div>
-            <p class="text-xs text-slate-500 dark:text-slate-400">Рекомендации педиатров, детских психологов, ВОЗ, ЮНИСЕФ и Монтессори</p>
-          </div>
-          <input type="text" id="sos-search-input" oninput="renderSymptoms()" placeholder="Поиск: желтуха, косоглазие, животные, Монтессори..." class="w-full sm:w-72 px-3.5 py-2 rounded-xl bg-warmgray dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-rose-400" />
-        </div>
-        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
-          <button type="button" data-advice-cat="all" onclick="setAdviceCategory('all')" class="advice-cat-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-500 text-white shadow-2xs transition shrink-0">Все советы</button>
-          <button type="button" data-advice-cat="parenting" onclick="setAdviceCategory('parenting')" class="advice-cat-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition shrink-0">Воспитание и эмоции</button>
-          <button type="button" data-advice-cat="habits" onclick="setAdviceCategory('habits')" class="advice-cat-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition shrink-0">Развитие и привычки</button>
-          <button type="button" data-advice-cat="health" onclick="setAdviceCategory('health')" class="advice-cat-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition shrink-0">Здоровье SOS</button>
-        </div>
-        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          <span class="text-[11px] font-semibold text-slate-400 shrink-0 pr-0.5">Возраст:</span>
-          <button type="button" data-advice-age="all" onclick="setAdviceAgeFilter('all')" class="advice-age-btn px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900 shadow-2xs transition shrink-0">Все (0–5 лет)</button>
-          <button type="button" data-advice-age="0-3m" onclick="setAdviceAgeFilter('0-3m')" class="advice-age-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-warmgray/80 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition shrink-0">0–3 мес.</button>
-          <button type="button" data-advice-age="3-12m" onclick="setAdviceAgeFilter('3-12m')" class="advice-age-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-warmgray/80 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition shrink-0">3–12 мес.</button>
-          <button type="button" data-advice-age="1-3y" onclick="setAdviceAgeFilter('1-3y')" class="advice-age-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-warmgray/80 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition shrink-0">1–3 года</button>
-          <button type="button" data-advice-age="3-5y" onclick="setAdviceAgeFilter('3-5y')" class="advice-age-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-warmgray/80 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition shrink-0">3–5 лет</button>
-        </div>
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200/70 dark:border-slate-800 p-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar shadow-2xs">
+        <button type="button" data-advice-subtab="guides" onclick="setAdviceSubtab('guides')" class="advice-subtab-btn min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold bg-rose-500 text-white shadow-2xs transition shrink-0 whitespace-nowrap cursor-pointer">
+          Советы и SOS
+        </button>
+        <button type="button" data-advice-subtab="exercises" onclick="setAdviceSubtab('exercises')" class="advice-subtab-btn min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-warmgray dark:hover:bg-slate-800 transition shrink-0 whitespace-nowrap cursor-pointer">
+          Упражнения
+        </button>
+        <button type="button" data-advice-subtab="safety" onclick="setAdviceSubtab('safety')" class="advice-subtab-btn min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-warmgray dark:hover:bg-slate-800 transition shrink-0 whitespace-nowrap cursor-pointer">
+          Безопасность дома
+        </button>
+        <button type="button" data-advice-subtab="sleep_insights" onclick="setAdviceSubtab('sleep_insights')" class="advice-subtab-btn min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-warmgray dark:hover:bg-slate-800 transition shrink-0 whitespace-nowrap cursor-pointer">
+          Аналитика сна
+        </button>
+        <button type="button" data-advice-subtab="wardrobe" onclick="setAdviceSubtab('wardrobe')" class="advice-subtab-btn min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-warmgray dark:hover:bg-slate-800 transition shrink-0 whitespace-nowrap cursor-pointer">
+          Одежда и погода
+        </button>
+        <button type="button" data-advice-subtab="packing" onclick="setAdviceSubtab('packing')" class="advice-subtab-btn min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-warmgray dark:hover:bg-slate-800 transition shrink-0 whitespace-nowrap cursor-pointer">
+          Списки сборов
+        </button>
       </div>
 
-      <div id="symptoms-grid" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
+      <div id="advice-subtab-guides" class="space-y-4">
+        <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-4 sm:p-5 space-y-3 shadow-2xs">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 class="font-display font-extrabold text-base sm:text-lg text-slate-900 dark:text-slate-100">Советы по воспитанию и SOS (0–5 лет)</h2>
+                <span id="advice-count-badge" class="px-2 py-0.5 rounded-full bg-warmgray dark:bg-slate-800 text-[11px] font-bold text-slate-500 dark:text-slate-400">42 из 42</span>
+              </div>
+              <p class="text-xs text-slate-500 dark:text-slate-400">Рекомендации педиатров, детских психологов, ВОЗ, ЮНИСЕФ и Монтессори</p>
+            </div>
+            <input type="text" id="sos-search-input" oninput="renderSymptoms()" placeholder="Поиск: желтуха, косоглазие, животные, Монтессори..." class="w-full sm:w-72 px-3.5 py-2 rounded-xl bg-warmgray dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-rose-400" />
+          </div>
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
+            <button type="button" data-advice-cat="all" onclick="setAdviceCategory('all')" class="advice-cat-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-500 text-white shadow-2xs transition shrink-0">Все советы</button>
+            <button type="button" data-advice-cat="parenting" onclick="setAdviceCategory('parenting')" class="advice-cat-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition shrink-0">Воспитание и эмоции</button>
+            <button type="button" data-advice-cat="habits" onclick="setAdviceCategory('habits')" class="advice-cat-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition shrink-0">Развитие и привычки</button>
+            <button type="button" data-advice-cat="health" onclick="setAdviceCategory('health')" class="advice-cat-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition shrink-0">Здоровье SOS</button>
+          </div>
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <span class="text-[11px] font-semibold text-slate-400 shrink-0 pr-0.5">Возраст:</span>
+            <button type="button" data-advice-age="all" onclick="setAdviceAgeFilter('all')" class="advice-age-btn px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900 shadow-2xs transition shrink-0">Все (0–5 лет)</button>
+            <button type="button" data-advice-age="0-3m" onclick="setAdviceAgeFilter('0-3m')" class="advice-age-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-warmgray/80 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition shrink-0">0–3 мес.</button>
+            <button type="button" data-advice-age="3-12m" onclick="setAdviceAgeFilter('3-12m')" class="advice-age-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-warmgray/80 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition shrink-0">3–12 мес.</button>
+            <button type="button" data-advice-age="1-3y" onclick="setAdviceAgeFilter('1-3y')" class="advice-age-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-warmgray/80 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition shrink-0">1–3 года</button>
+            <button type="button" data-advice-age="3-5y" onclick="setAdviceAgeFilter('3-5y')" class="advice-age-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-warmgray/80 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition shrink-0">3–5 лет</button>
+          </div>
+        </div>
+
+        <div id="symptoms-grid" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
+      </div>
+
+      <div id="advice-subtab-exercises" class="hidden space-y-4">
+        <div id="daily-exercises-container" class="space-y-4"></div>
+      </div>
+
+      <div id="advice-subtab-safety" class="hidden space-y-4">
+        <div id="advice-safety-container" class="space-y-4"></div>
+      </div>
+
+      <div id="advice-subtab-sleep_insights" class="hidden space-y-4">
+        <div id="advice-sleep-insights-container" class="space-y-4"></div>
+      </div>
+
+      <div id="advice-subtab-wardrobe" class="hidden space-y-4">
+        <div id="advice-wardrobe-container" class="space-y-4"></div>
+      </div>
+
+      <div id="advice-subtab-packing" class="hidden space-y-4">
+        <div id="advice-packing-container" class="space-y-4"></div>
+      </div>
     </section>
 
     <!-- ==================== ВКЛАДКА 6: ДНЕВНИК ДОСТИЖЕНИЙ ==================== -->
@@ -1747,6 +1797,74 @@
         </button>
         <button type="button" onclick="confirmDeleteJournalLog()" class="min-h-[42px] py-2 px-3 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs sm:text-sm font-bold transition">
           Удалить
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== МОДАЛЬНОЕ ОКНО: ГОЛОСОВОЙ ВВОД В ЖУРНАЛ ==================== -->
+  <div id="modal-voice-log" onclick="if(event.target===this) closeVoiceJournalModal()" class="fixed inset-0 z-[60] hidden items-end sm:items-center justify-center bg-slate-900/45 dark:bg-black/70 backdrop-blur-xs p-0 sm:p-4 overflow-y-auto">
+    <div class="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 shadow-xl border border-stone-100 dark:border-slate-800 space-y-4 my-auto animate-fade-in max-h-[92vh] overflow-y-auto">
+      <div class="flex items-start justify-between gap-2">
+        <div class="min-w-0">
+          <h3 class="font-display font-extrabold text-base sm:text-lg text-slate-900 dark:text-slate-100 leading-tight">Голосовой ввод в журнал</h3>
+          <p class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">Запуск таймеров и запись событий, когда руки заняты</p>
+        </div>
+        <button type="button" onclick="closeVoiceJournalModal()" aria-label="Закрыть" class="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-stone-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition shrink-0">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <!-- Кнопка микрофона -->
+      <div class="flex flex-col items-center justify-center gap-2.5 py-2">
+        <div class="relative flex items-center justify-center">
+          <span id="voice-mic-ping" class="hidden absolute inline-flex w-[88px] h-[88px] rounded-full bg-rose-400/35 animate-ping pointer-events-none"></span>
+          <button type="button" id="voice-mic-circle-btn" onclick="toggleVoiceListening()" aria-label="Начать или остановить запись голоса" class="relative w-[72px] h-[72px] rounded-full bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white shadow-md flex items-center justify-center transition active:scale-[0.96]">
+            <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+          </button>
+        </div>
+        <div id="voice-status-text" class="text-xs font-medium text-slate-500 dark:text-slate-400 text-center leading-relaxed max-w-xs">
+          Нажмите на микрофон и произнесите событие
+        </div>
+        <div id="voice-interim-text" class="hidden text-xs font-semibold italic text-rose-500 dark:text-rose-400 text-center max-w-xs break-words"></div>
+      </div>
+
+      <!-- Поле фразы (редактируемое + голосовой ввод клавиатуры) -->
+      <div class="space-y-1.5">
+        <label for="voice-command-input" class="block text-[11px] font-bold text-slate-500 dark:text-slate-400">Распознанная фраза или текстовая команда</label>
+        <input type="text" id="voice-command-input" oninput="onVoiceCommandTextInput()" onkeydown="onVoiceCommandKeyDown(event)" placeholder="Например: Левая грудь 15 минут" class="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-warmgray/75 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-rose-400" />
+      </div>
+
+      <!-- Предпросмотр распознанного действия -->
+      <div id="voice-parsed-preview" class="hidden"></div>
+
+      <!-- Автосохранение после голосовой фразы -->
+      <label class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-warmgray/60 dark:bg-slate-800/60 border border-stone-200/70 dark:border-slate-700/70 cursor-pointer select-none">
+        <span class="text-xs font-semibold text-slate-700 dark:text-slate-200">Сразу выполнять после голосовой фразы</span>
+        <input type="checkbox" id="voice-auto-exec-chk" onchange="toggleVoiceAutoExecute()" class="w-4 h-4 accent-rose-500 rounded cursor-pointer shrink-0" />
+      </label>
+
+      <!-- Быстрая отмена последнего голосового действия -->
+      <div id="voice-last-undo-bar" class="hidden flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-stone-100 dark:bg-slate-800/90 border border-stone-200 dark:border-slate-700">
+        <span id="voice-last-undo-label" class="text-[11px] font-semibold text-slate-600 dark:text-slate-300 truncate"></span>
+        <button type="button" onclick="undoLastVoiceCommand()" class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-600 dark:text-rose-300 text-[11px] font-bold border border-stone-200 dark:border-slate-600 shrink-0 transition">
+          Отменить
+        </button>
+      </div>
+
+      <!-- Примеры команд -->
+      <div class="space-y-1.5">
+        <div class="text-[11px] font-bold text-slate-400">Примеры команд (можно нажать):</div>
+        <div id="voice-examples-list" class="flex flex-wrap gap-1.5"></div>
+      </div>
+
+      <!-- Кнопки действий -->
+      <div class="grid grid-cols-2 gap-2.5 pt-1">
+        <button type="button" onclick="closeVoiceJournalModal()" class="min-h-[44px] py-2.5 px-3 rounded-xl bg-warmgray dark:bg-slate-800 hover:bg-stone-200/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-bold transition">
+          Закрыть
+        </button>
+        <button type="button" id="voice-apply-btn" onclick="applyParsedVoiceCommand()" disabled class="min-h-[44px] py-2.5 px-3 rounded-xl bg-rose-500 hover:bg-rose-600 disabled:opacity-40 disabled:pointer-events-none text-white text-xs sm:text-sm font-bold transition">
+          Выполнить
         </button>
       </div>
     </div>

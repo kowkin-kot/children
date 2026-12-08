@@ -176,7 +176,33 @@ import {
   deleteGrowthRecord,
   renderGrowthTab
 } from './tabs/growth.js';
-import { renderSymptoms, setAdviceCategory, setAdviceAgeFilter } from './tabs/symptoms.js';
+import {
+  renderSymptoms,
+  setAdviceSubtab,
+  setAdviceCategory,
+  setAdviceAgeFilter,
+  setDailyExerciseStage,
+  resetDailyExerciseStageToBabyAge,
+  setDailyExerciseCategory,
+  toggleDailyExercise,
+  resetTodayDailyExercises
+} from './tabs/symptoms.js';
+import {
+  setHomeSafetyStage,
+  resetHomeSafetyStageToBabyAge,
+  toggleHomeSafetyItem,
+  setSleepInsightsDays,
+  setWeatherTemp,
+  setWeatherMode,
+  toggleWeatherWind,
+  toggleWardrobeSizeGuide,
+  saveWardrobeSizes,
+  setPackingListId,
+  togglePackingItem,
+  resetPackingListChecks,
+  addPackingCustomItem,
+  deletePackingCustomItem
+} from './tabs/advice-tools.js';
 import { addDiaryEntry, deleteDiaryEntry, renderDiaryTab } from './tabs/diary.js';
 import {
   syncAchievementsState,
@@ -187,6 +213,17 @@ import {
   closeAchievementDetail,
   openAchievementFromToast
 } from './achievements.js';
+import {
+  openVoiceJournalModal,
+  closeVoiceJournalModal,
+  toggleVoiceListening,
+  onVoiceCommandTextInput,
+  onVoiceCommandKeyDown,
+  toggleVoiceAutoExecute,
+  pickVoiceExample,
+  applyParsedVoiceCommand,
+  undoLastVoiceCommand
+} from './tabs/voice-input.js';
 
 function switchTab(tabName, options = {}) {
   store.activeTab = tabName;
@@ -340,8 +377,28 @@ Object.assign(window, {
   addGrowthRecord,
   deleteGrowthRecord,
   renderSymptoms,
+  setAdviceSubtab,
   setAdviceCategory,
   setAdviceAgeFilter,
+  setDailyExerciseStage,
+  resetDailyExerciseStageToBabyAge,
+  setDailyExerciseCategory,
+  toggleDailyExercise,
+  resetTodayDailyExercises,
+  setHomeSafetyStage,
+  resetHomeSafetyStageToBabyAge,
+  toggleHomeSafetyItem,
+  setSleepInsightsDays,
+  setWeatherTemp,
+  setWeatherMode,
+  toggleWeatherWind,
+  toggleWardrobeSizeGuide,
+  saveWardrobeSizes,
+  setPackingListId,
+  togglePackingItem,
+  resetPackingListChecks,
+  addPackingCustomItem,
+  deletePackingCustomItem,
   addDiaryEntry,
   deleteDiaryEntry,
   closeModal,
@@ -400,7 +457,16 @@ Object.assign(window, {
   setAchievementsFilter,
   openAchievementDetail,
   closeAchievementDetail,
-  openAchievementFromToast
+  openAchievementFromToast,
+  openVoiceJournalModal,
+  closeVoiceJournalModal,
+  toggleVoiceListening,
+  onVoiceCommandTextInput,
+  onVoiceCommandKeyDown,
+  toggleVoiceAutoExecute,
+  pickVoiceExample,
+  applyParsedVoiceCommand,
+  undoLastVoiceCommand
 });
 
 async function initApp() {
