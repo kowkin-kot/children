@@ -1190,6 +1190,9 @@ export function openProfileModal() {
   const autoNightChk = document.getElementById('profile-auto-night-checkbox');
   if (autoNightChk) autoNightChk.checked = Boolean(store.appState.autoNightAfter23);
 
+  const bfEndedChk = document.getElementById('profile-breastfeeding-ended-checkbox');
+  if (bfEndedChk) bfEndedChk.checked = Boolean(store.appState.breastfeedingEnded);
+
   const currentRole = getCurrentCaregiverName();
   const roleInp = document.getElementById('profile-caregiver-input');
   if (roleInp) roleInp.value = currentRole;
@@ -1232,10 +1235,23 @@ export function saveProfileSettings(e) {
   const prevAutoNight = Boolean(store.appState.autoNightAfter23);
   const nextAutoNight = autoNightChk ? Boolean(autoNightChk.checked) : prevAutoNight;
 
+  const bfEndedChk = document.getElementById('profile-breastfeeding-ended-checkbox');
+  const prevBfEnded = Boolean(store.appState.breastfeedingEnded);
+  const nextBfEnded = bfEndedChk ? Boolean(bfEndedChk.checked) : prevBfEnded;
+
   if (name) store.appState.babyName = name;
   store.appState.babyDob = dob;
   store.appState.babyGender = store.tempGenderSelection;
   store.appState.autoNightAfter23 = nextAutoNight;
+  store.appState.breastfeedingEnded = nextBfEnded;
+  if (nextBfEnded && !prevBfEnded) {
+    store.appState.breastfeedingWeanPromptDismissed = true;
+    const feedTimer = store.appState.timers?.feeding;
+    if (feedTimer && !feedTimer.active && ['left', 'right', 'both'].includes(feedTimer.subtype || 'left')) {
+      feedTimer.subtype = 'solids';
+      feedTimer.updatedAt = Math.max(Date.now(), (Number(feedTimer.updatedAt) || 0) + 1);
+    }
+  }
   store.appState.profileUpdatedAt = Date.now();
 
   if (roleVal) {

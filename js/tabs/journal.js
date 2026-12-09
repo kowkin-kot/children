@@ -1,7 +1,7 @@
 // Вкладка 2: Журнал событий, живые таймеры, прикорм, ручное добавление/редактирование и 24-часовая аналитика ритма
 
 import { SOLIDS_PRESETS } from '../data.js';
-import { store, hooks, calculateBabyAge, getAgeSleepAndFeedNorms, getCurrentCaregiverName, markDeletedId } from '../state.js';
+import { store, hooks, calculateBabyAge, getAgeSleepAndFeedNorms, getCurrentCaregiverName, isBreastfeedingEnded, markDeletedId } from '../state.js';
 import {
   escapeHtml,
   generateEntityId,
@@ -17,6 +17,7 @@ import {
 } from '../utils.js';
 import { saveAppState } from '../firebase.js';
 
+export const BREASTFEEDING_WEAN_SUGGEST_MONTHS = 18;
 const MAX_AUTO_AWAKE_GAP_MIN = 480; // до 8 часов между последним событием и сном
 
 const AWAKE_ACTIVITY_TYPES = new Set(['awake', 'feeding', 'feeding_solids', 'bath']);
@@ -162,11 +163,13 @@ export function maybeAutoInsertAwakeGapBeforeNextSleep(activityEnd, excludeActiv
 const PURE_AUTO_TITLE_RE = /^(Дневной сон|Ночной сон|Сон|Бодрствование|Прогулка|Левая грудь|Правая грудь|Обе груди(?:\s*:\s*(?:левая\s*→\s*правая|правая\s*→\s*левая))?|Бутылочка|Кормление|Прикорм|Купание|Сцеживание|Мокрый подгузник|Грязный подгузник|Витамин D3)(?:\s*\(\s*(?:\d+\s*ч(?:\s*\d+\s*мин)?|\d+\s*мин)\s*\))?$/;
 const TRAILING_DURATION_RE = /\s*\(\s*(?:\d+\s*ч(?:\s*\d+\s*мин)?|\d+\s*мин)\s*\)$/;
 
-function formatDisplayLogTitle(log) {
+function formatDisplayLogTitle(log, overrideDurMin = null) {
   const rawTitle = String(log?.title || '').trim();
   if (!rawTitle) return 'Событие';
   const { start, end } = getLogTimeBounds(log);
-  const actualDurMin = end > start ? Math.round((end - start) / 60000) : (Number(log?.durationMin) || 0);
+  const actualDurMin = overrideDurMin !== null
+    ? Math.max(0, Number(overrideDurMin) || 0)
+    : (end > start ? Math.round((end - start) / 60000) : (Number(log?.durationMin) || 0));
   if (actualDurMin > 0 && PURE_AUTO_TITLE_RE.test(rawTitle)) {
     const baseLabel = rawTitle.replace(TRAILING_DURATION_RE, '').trim();
     return `${baseLabel} (${formatMinutesHuman(actualDurMin)})`;
@@ -272,17 +275,88 @@ export function getNextRecommendedBreast(appState = store.appState) {
   return lastBreast.subtype === 'left' ? 'right' : 'left';
 }
 
+export function renderBreastfeedingWeanPrompt() {
+  const wrap = document.getElementById('breastfeeding-wean-prompt');
+  if (!wrap) return;
+
+  const appState = store.appState;
+  const bfEnded = isBreastfeedingEnded(appState);
+  const dismissed = Boolean(appState?.breastfeedingWeanPromptDismissed);
+  const dobIso = String(appState?.babyDob || '').trim();
+  const age = dobIso ? calculateBabyAge(dobIso) : null;
+
+  if (!dobIso || bfEnded || dismissed || !age || age.monthsFloat < BREASTFEEDING_WEAN_SUGGEST_MONTHS) {
+    wrap.classList.add('hidden');
+    wrap.innerHTML = '';
+    return;
+  }
+
+  wrap.classList.remove('hidden');
+  wrap.innerHTML = `
+    <div class="rounded-3xl bg-amber-50/85 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60 p-4 space-y-3 shadow-2xs">
+      <div class="flex items-start gap-3">
+        <span class="w-9 h-9 rounded-2xl bg-amber-100 dark:bg-amber-900/60 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        </span>
+        <div class="min-w-0 flex-1 space-y-1">
+          <div class="font-display font-bold text-sm text-slate-900 dark:text-slate-100">
+            Малышу уже ${escapeHtml(age.humanText)} — завершить грудное кормление?
+          </div>
+          <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+            По данным ВОЗ грудное вскармливание обычно сохраняют до 1,5–2 лет и дольше по желанию мамы и малыша. Если грудное кормление уже закончено, можно убрать кнопки выбора груди и оставить только прикорм, пюре, каши и смеси. Включить или вернуть обратно можно в любой момент в Профиле.
+          </p>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 sm:pl-12">
+        <button type="button" onclick="acceptBreastfeedingWeanPrompt()" class="px-3.5 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold shadow-2xs transition">
+          Закончить грудное кормление
+        </button>
+        <button type="button" onclick="dismissBreastfeedingWeanPrompt()" class="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-stone-100 dark:hover:bg-slate-700 border border-stone-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition">
+          Пока оставить
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+export function acceptBreastfeedingWeanPrompt() {
+  store.appState.breastfeedingEnded = true;
+  store.appState.breastfeedingWeanPromptDismissed = true;
+  store.appState.profileUpdatedAt = Date.now();
+  const feedTimer = store.appState.timers?.feeding;
+  if (feedTimer && !feedTimer.active && ['left', 'right', 'both'].includes(feedTimer.subtype || 'left')) {
+    feedTimer.subtype = 'solids';
+    feedTimer.updatedAt = Math.max(Date.now(), (Number(feedTimer.updatedAt) || 0) + 1);
+  }
+  saveAppState();
+  hooks.renderAll();
+  showToast('Грудное кормление скрыто — остались прикорм, смеси и напитки');
+}
+
+export function dismissBreastfeedingWeanPrompt() {
+  store.appState.breastfeedingWeanPromptDismissed = true;
+  store.appState.profileUpdatedAt = Date.now();
+  saveAppState();
+  renderBreastfeedingWeanPrompt();
+  showToast('Кнопки грудного кормления оставлены • изменить можно в Профиле');
+}
+
 export function setFeedingSubtype(sub) {
   const timer = store.appState.timers.feeding;
+  const bfEnded = isBreastfeedingEnded(store.appState);
+  let nextSub = sub;
+  if (bfEnded && ['left', 'right', 'both'].includes(nextSub)) {
+    nextSub = 'solids';
+  }
   const prevSub = timer.subtype;
-  if (sub === 'both') {
+  if (nextSub === 'both') {
     if (timer.active && (prevSub === 'left' || prevSub === 'right')) {
       timer.firstBreast = prevSub;
     } else if (timer.firstBreast !== 'left' && timer.firstBreast !== 'right') {
       timer.firstBreast = getNextRecommendedBreast(store.appState);
     }
   }
-  timer.subtype = sub;
+  timer.subtype = nextSub;
   timer.updatedAt = Math.max(Date.now(), (Number(timer.updatedAt) || 0) + 1);
   renderJournalTimersUI();
   if (timer.active) renderJournalLogsList();
@@ -299,6 +373,7 @@ export function setFeedingFirstBreast(side) {
 }
 
 export function switchFeedingToBothDuringTimer() {
+  if (isBreastfeedingEnded(store.appState)) return;
   const timer = store.appState.timers.feeding;
   if (!timer) return;
   const currentSide = timer.subtype === 'right' ? 'right' : 'left';
@@ -407,6 +482,9 @@ export function toggleTimer(kind) {
   if (!timer) return;
 
   if (!timer.active) {
+    if (kind === 'feeding' && isBreastfeedingEnded(store.appState) && ['left', 'right', 'both'].includes(timer.subtype || 'left')) {
+      timer.subtype = 'solids';
+    }
     timer.active = true;
     timer.startTime = now;
     timer.updatedAt = Math.max(now, (Number(timer.updatedAt) || 0) + 1);
@@ -436,20 +514,22 @@ export function toggleTimer(kind) {
     let autoAwake = null;
 
     if (kind === 'feeding') {
-      const sub = timer.subtype || 'left';
+      const bfEnded = isBreastfeedingEnded(store.appState);
+      const sub = timer.subtype || (bfEnded ? 'solids' : 'left');
       let title = 'Кормление';
       let logType = 'feeding';
       let firstBreastSaved;
       if (sub === 'left') {
         title = `Левая грудь (${durationMin} мин)`;
-        timer.subtype = 'right';
+        timer.subtype = bfEnded ? 'solids' : 'right';
       } else if (sub === 'right') {
         title = `Правая грудь (${durationMin} мин)`;
-        timer.subtype = 'left';
+        timer.subtype = bfEnded ? 'solids' : 'left';
       } else if (sub === 'both') {
         firstBreastSaved = timer.firstBreast === 'right' ? 'right' : 'left';
         title = `${getBothBreastsLabel(firstBreastSaved)} (${durationMin} мин)`;
         timer.firstBreast = firstBreastSaved === 'left' ? 'right' : 'left';
+        if (bfEnded) timer.subtype = 'solids';
       } else if (sub === 'bottle') {
         const content = document.getElementById('feeding-bottle-content')?.value || 'Смесь';
         const ml = document.getElementById('feeding-amount-input')?.value || '';
@@ -534,6 +614,64 @@ export function addQuickCareLog(type, title) {
   showToast(`Отмечено: ${title}`);
 }
 
+function syncManualLogOptionsForMode({ allowBreastOptions = false, allowPumpingOption = true } = {}) {
+  const bfEnded = isBreastfeedingEnded(store.appState);
+  const showBreast = !bfEnded || allowBreastOptions;
+  const showPumping = !bfEnded || allowPumpingOption;
+
+  const typeSel = document.getElementById('manual-log-type');
+  if (typeSel) {
+    const prevType = typeSel.value;
+    const typeOptions = [
+      { value: 'feeding', label: showBreast ? 'Кормление (грудь / бутылочка)' : 'Кормление (смесь / бутылочка)' },
+      { value: 'feeding_solids', label: showBreast ? 'Прикорм' : 'Кормление продуктами / прикорм' },
+      { value: 'sleep', label: 'Сон' },
+      { value: 'awake', label: 'Бодрствование' },
+      { value: 'walk', label: 'Прогулка' },
+      { value: 'diaper_wet', label: 'Мокрый подгузник' },
+      { value: 'diaper_dirty', label: 'Грязный подгузник' },
+      { value: 'bath', label: 'Купание' },
+      { value: 'vitamin', label: 'Витамин D3' }
+    ];
+    if (showPumping) {
+      typeOptions.push({ value: 'pumping', label: 'Сцеживание' });
+    }
+    typeSel.innerHTML = typeOptions
+      .map(opt => `<option value="${opt.value}">${opt.label}</option>`)
+      .join('');
+    if (typeOptions.some(o => o.value === prevType)) {
+      typeSel.value = prevType;
+    } else {
+      typeSel.value = showBreast ? 'feeding' : 'feeding_solids';
+    }
+  }
+
+  const subSel = document.getElementById('manual-log-subtype');
+  if (subSel) {
+    const prevSub = subSel.value;
+    const subOptions = showBreast
+      ? [
+          { value: 'left', label: 'Левая грудь' },
+          { value: 'right', label: 'Правая грудь' },
+          { value: 'both', label: 'Обе груди' },
+          { value: 'bottle', label: 'Бутылочка (смесь / сцеж. молоко)' },
+          { value: 'general', label: 'Кормление (общее)' }
+        ]
+      : [
+          { value: 'bottle', label: 'Бутылочка (смесь / вода / напиток)' },
+          { value: 'general', label: 'Кормление (общее)' }
+        ];
+    subSel.innerHTML = subOptions
+      .map(opt => `<option value="${opt.value}">${opt.label}</option>`)
+      .join('');
+    if (subOptions.some(o => o.value === prevSub)) {
+      subSel.value = prevSub;
+    } else {
+      subSel.value = showBreast ? 'left' : 'bottle';
+    }
+  }
+}
+
 export function openManualLogModal() {
   const idInp = document.getElementById('manual-log-id');
   const titleEl = document.getElementById('modal-manual-log-title');
@@ -551,13 +689,24 @@ export function openManualLogModal() {
   const liveChk = document.getElementById('manual-log-live-timer');
   const warnEl = document.getElementById('manual-log-time-warning');
 
+  const bfEnded = isBreastfeedingEnded(store.appState);
+  syncManualLogOptionsForMode({ allowBreastOptions: false, allowPumpingOption: !bfEnded });
+
   const timerFeedSub = store.appState.timers?.feeding?.subtype;
   if (idInp) idInp.value = '';
   if (titleEl) titleEl.textContent = 'Добавить запись в журнал';
   if (submitBtn) submitBtn.textContent = 'Добавить в журнал';
-  if (typeSel) typeSel.value = 'feeding';
+  if (typeSel) {
+    typeSel.value = bfEnded
+      ? (timerFeedSub === 'bottle' ? 'feeding' : 'feeding_solids')
+      : 'feeding';
+  }
   if (subSel) {
-    subSel.value = ['left', 'right', 'both', 'bottle'].includes(timerFeedSub) ? timerFeedSub : 'left';
+    if (bfEnded) {
+      subSel.value = 'bottle';
+    } else {
+      subSel.value = ['left', 'right', 'both', 'bottle'].includes(timerFeedSub) ? timerFeedSub : 'left';
+    }
   }
   if (firstBreastSel) {
     const recFirst = store.appState.timers?.feeding?.firstBreast === 'right' ? 'right' : 'left';
@@ -584,6 +733,13 @@ export function openEditJournalLogModal(logId) {
   const log = (store.appState.journalLogs || []).find(l => l.id === logId);
   if (!log) return;
 
+  const isHistoricalBreast = log.type === 'feeding' && ['left', 'right', 'both'].includes(log.subtype);
+  const isHistoricalPumping = log.type === 'pumping';
+  syncManualLogOptionsForMode({
+    allowBreastOptions: isHistoricalBreast,
+    allowPumpingOption: isHistoricalPumping
+  });
+
   const idInp = document.getElementById('manual-log-id');
   const titleEl = document.getElementById('modal-manual-log-title');
   const submitBtn = document.getElementById('manual-log-submit-btn');
@@ -604,7 +760,7 @@ export function openEditJournalLogModal(logId) {
   if (titleEl) titleEl.textContent = 'Редактировать запись';
   if (submitBtn) submitBtn.textContent = 'Сохранить изменения';
   if (typeSel) typeSel.value = log.type || 'feeding';
-  if (subSel) subSel.value = log.subtype || 'general';
+  if (subSel) subSel.value = log.subtype || (isBreastfeedingEnded(store.appState) && !isHistoricalBreast ? 'bottle' : 'general');
   if (firstBreastSel) firstBreastSel.value = log.firstBreast === 'right' ? 'right' : 'left';
   if (sleepSel) sleepSel.value = log.sleepType || 'auto';
   if (pumpLeftInp) pumpLeftInp.value = log.leftMl ? String(log.leftMl) : '';
@@ -627,7 +783,8 @@ export function openEditJournalLogModal(logId) {
 
 export function onManualLogSubtypeChange() {
   const typeVal = document.getElementById('manual-log-type')?.value || 'feeding';
-  const subVal = document.getElementById('manual-log-subtype')?.value || 'left';
+  const bfEnded = isBreastfeedingEnded(store.appState);
+  const subVal = document.getElementById('manual-log-subtype')?.value || (bfEnded ? 'bottle' : 'left');
   const firstWrap = document.getElementById('manual-log-first-breast-wrap');
   if (firstWrap) {
     firstWrap.classList.toggle('hidden', !(typeVal === 'feeding' && subVal === 'both'));
@@ -636,6 +793,7 @@ export function onManualLogSubtypeChange() {
 
 export function onManualLogTypeChange() {
   const typeVal = document.getElementById('manual-log-type')?.value || 'feeding';
+  const bfEnded = isBreastfeedingEnded(store.appState);
   const isEditing = Boolean(document.getElementById('manual-log-id')?.value);
   const isTimerSupported = ['feeding', 'feeding_solids', 'sleep', 'walk'].includes(typeVal);
   const subWrap = document.getElementById('manual-log-subtype-wrap');
@@ -656,7 +814,11 @@ export function onManualLogTypeChange() {
       ? 'Например: Спокойно лежал, рассматривал игрушки'
       : typeVal === 'pumping'
         ? 'Необязательно: например, после кормления'
-        : 'Например: Левая грудь, 15 мин';
+        : typeVal === 'feeding_solids'
+          ? 'Например: Каша овсяная 150 г и пюре яблоко'
+          : bfEnded
+            ? 'Например: Смесь 180 мл или каша 150 г'
+            : 'Например: Левая грудь, 15 мин';
   }
 
   onManualLogLiveToggle();
@@ -788,9 +950,13 @@ export function saveManualLog(e) {
       timer.startTime = startTime;
       timer.updatedAt = Math.max(nowTs, (Number(timer.updatedAt) || 0) + 1);
       if (timerKey === 'feeding') {
+        const bfEnded = isBreastfeedingEnded(store.appState);
         timer.subtype = type === 'feeding_solids'
           ? 'solids'
-          : (['left', 'right', 'both', 'bottle'].includes(subtype) ? subtype : 'left');
+          : (['left', 'right', 'both', 'bottle'].includes(subtype) ? subtype : (bfEnded ? 'bottle' : 'left'));
+        if (bfEnded && ['left', 'right', 'both'].includes(timer.subtype)) {
+          timer.subtype = 'bottle';
+        }
         if (timer.subtype === 'both') {
           timer.firstBreast = firstBreast;
         }
@@ -977,7 +1143,9 @@ export function jumpToLatestJournalDate() {
   if (logs.length === 0) return;
   let latestTs = 0;
   for (const l of logs) {
-    const t = Number(l?.startTime || l?.endTime || 0);
+    const { start, end } = getLogTimeBounds(l);
+    if (!start) continue;
+    const t = end > start ? (end - 1) : start;
     if (t > latestTs) latestTs = t;
   }
   if (!latestTs) return;
@@ -1080,19 +1248,39 @@ export function setRhythmDays(days) {
 
 export function renderJournalTimersUI() {
   const appState = store.appState;
+  const bfEnded = isBreastfeedingEnded(appState);
   const feedTimer = appState.timers?.feeding || {};
-  const feedSub = feedTimer.subtype || 'left';
+  let feedSub = feedTimer.subtype || (bfEnded ? 'solids' : 'left');
+  if (bfEnded && !feedTimer.active && ['left', 'right', 'both'].includes(feedSub)) {
+    feedSub = 'solids';
+    if (feedTimer) feedTimer.subtype = 'solids';
+  }
   const firstBreast = feedTimer.firstBreast === 'right' ? 'right' : 'left';
 
+  const subGrid = document.getElementById('feeding-subtypes-grid');
+  if (subGrid) {
+    subGrid.className = bfEnded ? 'grid grid-cols-2 gap-1.5' : 'grid grid-cols-5 gap-1';
+  }
+
   document.querySelectorAll('.feed-sub-btn').forEach(btn => {
-    const isSel = btn.getAttribute('data-feed-sub') === feedSub;
-    btn.className = isSel
-      ? 'feed-sub-btn py-1.5 rounded-lg text-[11px] font-bold bg-rose-500 text-white transition'
-      : 'feed-sub-btn py-1.5 rounded-lg text-[11px] font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition';
+    const subKey = btn.getAttribute('data-feed-sub');
+    const isBreastBtn = subKey === 'left' || subKey === 'right' || subKey === 'both';
+    const isHiddenBtn = bfEnded && isBreastBtn;
+    if (subKey === 'bottle') {
+      btn.textContent = bfEnded ? 'Смесь / бутыл.' : 'Бутыл.';
+    } else if (subKey === 'solids') {
+      btn.textContent = bfEnded ? 'Еда / прикорм' : 'Прикорм';
+    }
+    const isSel = subKey === feedSub;
+    btn.className = isHiddenBtn
+      ? 'feed-sub-btn hidden py-1.5 rounded-lg text-[11px] font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition'
+      : isSel
+        ? 'feed-sub-btn py-1.5 rounded-lg text-[11px] font-bold bg-rose-500 text-white transition'
+        : 'feed-sub-btn py-1.5 rounded-lg text-[11px] font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition';
   });
 
   const bothWrap = document.getElementById('feeding-both-wrap');
-  if (bothWrap) bothWrap.classList.toggle('hidden', feedSub !== 'both');
+  if (bothWrap) bothWrap.classList.toggle('hidden', bfEnded || feedSub !== 'both');
   document.querySelectorAll('.feed-first-breast-btn').forEach(btn => {
     const isSel = btn.getAttribute('data-first-breast') === firstBreast;
     btn.className = isSel
@@ -1104,6 +1292,12 @@ export function renderJournalTimersUI() {
   const solidsWrap = document.getElementById('feeding-solids-wrap');
   if (bottleWrap) bottleWrap.classList.toggle('hidden', feedSub !== 'bottle');
   if (solidsWrap) solidsWrap.classList.toggle('hidden', feedSub !== 'solids');
+  const solidsNoteInp = document.getElementById('feeding-solids-note');
+  if (solidsNoteInp) {
+    solidsNoteInp.placeholder = bfEnded
+      ? 'Заметка (например: каша с фруктами, съел всю порцию)'
+      : 'Заметка (например: смешали с грудным молоком)';
+  }
   if (feedSub === 'solids') {
     const cat = document.getElementById('feeding-solids-category')?.value || 'Овощи';
     setSolidsCategory(cat);
@@ -1111,33 +1305,36 @@ export function renderJournalTimersUI() {
 
   const hintEl = document.getElementById('feeding-breast-hint');
   if (hintEl) {
-    if (feedTimer.active && (feedSub === 'left' || feedSub === 'right')) {
-      const curLabel = feedSub === 'left' ? 'левая' : 'правая';
-      hintEl.innerHTML = `
-        <span class="truncate">Сейчас: <strong>${curLabel} грудь</strong></span>
-        <button type="button" onclick="switchFeedingToBothDuringTimer()" class="px-2 py-0.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-[10px] font-bold shrink-0 transition">+ Вторая грудь</button>
-      `;
-    } else if (feedTimer.active && feedSub === 'both') {
-      const firstLabel = firstBreast === 'right' ? 'правая → левая' : 'левая → правая';
-      hintEl.innerHTML = `<span class="truncate">Обе груди: <strong>${firstLabel}</strong></span>`;
-    } else {
-      const lastBreast = (appState.journalLogs || []).find(l => l.type === 'feeding' && (l.subtype === 'left' || l.subtype === 'right' || l.subtype === 'both'));
-      if (lastBreast) {
-        const nextSub = getNextRecommendedBreast(appState);
-        const nextSide = nextSub === 'left' ? 'левая' : 'правая';
-        const prevSide = lastBreast.subtype === 'both'
-          ? (lastBreast.firstBreast === 'right' ? 'обе (с правой)' : 'обе (с левой)')
-          : (lastBreast.subtype === 'left' ? 'левая' : 'правая');
-        const alreadyAligned = feedSub === 'both' ? firstBreast === nextSub : feedSub === nextSub;
-        const chooseHandler = feedSub === 'both'
-          ? `setFeedingFirstBreast('${nextSub}')`
-          : `setFeedingSubtype('${nextSub}')`;
+    hintEl.classList.toggle('hidden', bfEnded);
+    if (!bfEnded) {
+      if (feedTimer.active && (feedSub === 'left' || feedSub === 'right')) {
+        const curLabel = feedSub === 'left' ? 'левая' : 'правая';
         hintEl.innerHTML = `
-          <span class="truncate">Прошлая: <strong>${prevSide}</strong> • Начать с: <strong>${nextSide}</strong></span>
-          ${!alreadyAligned ? `<button type="button" onclick="${chooseHandler}" class="px-2 py-0.5 rounded-lg bg-rose-500 text-white text-[10px] font-bold shrink-0">Выбрать</button>` : ''}
+          <span class="truncate">Сейчас: <strong>${curLabel} грудь</strong></span>
+          <button type="button" onclick="switchFeedingToBothDuringTimer()" class="px-2 py-0.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-[10px] font-bold shrink-0 transition">+ Вторая грудь</button>
         `;
+      } else if (feedTimer.active && feedSub === 'both') {
+        const firstLabel = firstBreast === 'right' ? 'правая → левая' : 'левая → правая';
+        hintEl.innerHTML = `<span class="truncate">Обе груди: <strong>${firstLabel}</strong></span>`;
       } else {
-        hintEl.innerHTML = `<span>Подсказка: чередуйте <strong>левую</strong> и <strong>правую</strong> грудь</span>`;
+        const lastBreast = (appState.journalLogs || []).find(l => l.type === 'feeding' && (l.subtype === 'left' || l.subtype === 'right' || l.subtype === 'both'));
+        if (lastBreast) {
+          const nextSub = getNextRecommendedBreast(appState);
+          const nextSide = nextSub === 'left' ? 'левая' : 'правая';
+          const prevSide = lastBreast.subtype === 'both'
+            ? (lastBreast.firstBreast === 'right' ? 'обе (с правой)' : 'обе (с левой)')
+            : (lastBreast.subtype === 'left' ? 'левая' : 'правая');
+          const alreadyAligned = feedSub === 'both' ? firstBreast === nextSub : feedSub === nextSub;
+          const chooseHandler = feedSub === 'both'
+            ? `setFeedingFirstBreast('${nextSub}')`
+            : `setFeedingSubtype('${nextSub}')`;
+          hintEl.innerHTML = `
+            <span class="truncate">Прошлая: <strong>${prevSide}</strong> • Начать с: <strong>${nextSide}</strong></span>
+            ${!alreadyAligned ? `<button type="button" onclick="${chooseHandler}" class="px-2 py-0.5 rounded-lg bg-rose-500 text-white text-[10px] font-bold shrink-0">Выбрать</button>` : ''}
+          `;
+        } else {
+          hintEl.innerHTML = `<span>Подсказка: чередуйте <strong>левую</strong> и <strong>правую</strong> грудь</span>`;
+        }
       }
     }
   }
@@ -1479,14 +1676,17 @@ function buildDayEventsForBounds(appState, dayStart, dayEnd, isToday = false, no
 
   const rawItems = [];
   (appState.journalLogs || []).forEach(log => {
-    const s = Number(log?.startTime) || 0;
+    const { start: s, end: e } = getLogTimeBounds(log);
     if (!s) return;
-    const rawEnd = Number(log.endTime) || (s + (Number(log.durationMin) || 0) * 60000);
-    const e = Math.max(s, rawEnd);
-    const visualEnd = e === s ? Math.min(dayEnd, s + 4 * 60000) : e;
-    const ovS = Math.max(s, dayStart);
-    const ovE = Math.min(visualEnd, dayEnd);
-    if (ovE > dayStart && ovS < dayEnd && ovE >= ovS) {
+    const hasInterval = e > s;
+    const overlapsDay = hasInterval ? (s < dayEnd && e > dayStart) : (s >= dayStart && s < dayEnd);
+    if (overlapsDay) {
+      const ovS = Math.max(s, dayStart);
+      const clippedEnd = hasInterval ? Math.min(e, dayEnd) : ovS;
+      const visualEnd = hasInterval ? clippedEnd : Math.min(dayEnd, ovS + 4 * 60000);
+      const durMs = Math.max(0, clippedEnd - ovS);
+      const clippedDurMin = Math.round(durMs / 60000);
+      const isClipped = hasInterval && (s < dayStart || e > dayEnd);
       rawItems.push({
         id: log.id || '',
         type: log.type,
@@ -1494,13 +1694,13 @@ function buildDayEventsForBounds(appState, dayStart, dayEnd, isToday = false, no
         sleepType: log.sleepType || '',
         author: typeof log.author === 'string' ? log.author.trim() : '',
         amountMl: Number(log.amountMl) || 0,
-        title: formatDisplayLogTitle(log),
+        title: formatDisplayLogTitle(log, isClipped && clippedDurMin > 0 ? clippedDurMin : null),
         origStart: s,
         origEnd: e,
         start: ovS,
-        end: Math.min(dayEnd, Math.max(ovS, e)),
-        visualEnd: ovE,
-        durMs: Math.max(0, Math.min(dayEnd, e) - ovS),
+        end: clippedEnd,
+        visualEnd,
+        durMs,
         isLive: false,
         isDerivedAwake: false,
         autoGenerated: Boolean(log.autoGenerated)
@@ -1509,7 +1709,7 @@ function buildDayEventsForBounds(appState, dayStart, dayEnd, isToday = false, no
   });
 
   let anyTimerActive = false;
-  if (isToday && appState.timers) {
+  if (appState.timers) {
     const liveDefs = [
       { key: 'sleep', type: 'sleep', label: appState.timers.sleep?.sleepType === 'night' ? 'Ночной сон (идёт)' : 'Дневной сон (идёт)' },
       { key: 'feeding', type: 'feeding', label: 'Кормление (идёт)' },
@@ -1518,7 +1718,7 @@ function buildDayEventsForBounds(appState, dayStart, dayEnd, isToday = false, no
     for (const def of liveDefs) {
       const tm = appState.timers[def.key];
       if (tm?.active && tm.startTime) {
-        anyTimerActive = true;
+        if (isToday) anyTimerActive = true;
         const ovS = Math.max(tm.startTime, dayStart);
         const ovE = Math.min(now, dayEnd);
         if (ovE > ovS) {
@@ -1706,10 +1906,15 @@ export function computeDaySummaryMetrics(appState, dayStart, dayEnd, isToday = f
   const feedLogs = (appState.journalLogs || [])
     .filter(l => {
       if (!l || (l.type !== 'feeding' && l.type !== 'feeding_solids')) return false;
-      const s = Number(l.startTime) || 0;
-      return s >= dayStart && s < dayEnd;
+      const { start: s, end: e } = getLogTimeBounds(l);
+      if (!s) return false;
+      return e > s ? (s < dayEnd && e > dayStart) : (s >= dayStart && s < dayEnd);
     })
-    .sort((a, b) => (Number(a.startTime) || 0) - (Number(b.startTime) || 0));
+    .sort((a, b) => {
+      const aStart = Math.max(getLogTimeBounds(a).start, dayStart);
+      const bStart = Math.max(getLogTimeBounds(b).start, dayStart);
+      return aStart - bStart;
+    });
 
   let breastFeedCount = 0;
   let bottleFeedCount = 0;
@@ -1719,9 +1924,19 @@ export function computeDaySummaryMetrics(appState, dayStart, dayEnd, isToday = f
   let totalFeedDurMin = 0;
 
   const feedItems = feedLogs.map(l => {
-    const { start, end } = getLogTimeBounds(l);
-    const durMin = end > start ? Math.round((end - start) / 60000) : (Number(l.durationMin) || 0);
-    const ml = Number(l.amountMl) || 0;
+    const { start: origStart, end: origEnd } = getLogTimeBounds(l);
+    const hasInterval = origEnd > origStart;
+    const clippedStart = hasInterval ? Math.max(origStart, dayStart) : origStart;
+    const clippedEnd = hasInterval ? Math.min(origEnd, dayEnd) : origEnd;
+    const fullDurMin = hasInterval ? Math.round((origEnd - origStart) / 60000) : (Number(l.durationMin) || 0);
+    const durMin = hasInterval ? Math.round((clippedEnd - clippedStart) / 60000) : fullDurMin;
+    const isClipped = hasInterval && (origStart < dayStart || origEnd > dayEnd);
+
+    const fullMl = Number(l.amountMl) || 0;
+    const ml = (fullMl > 0 && isClipped && hasInterval && origEnd > origStart)
+      ? Math.round(fullMl * ((clippedEnd - clippedStart) / (origEnd - origStart)))
+      : fullMl;
+
     totalFeedMl += ml;
     totalFeedDurMin += durMin;
     if (l.type === 'feeding_solids') {
@@ -1737,22 +1952,35 @@ export function computeDaySummaryMetrics(appState, dayStart, dayEnd, isToday = f
       id: l.id || '',
       type: l.type,
       subtype: l.subtype || '',
-      title: formatDisplayLogTitle(l),
-      start,
-      end,
+      title: formatDisplayLogTitle(l, isClipped && durMin > 0 ? durMin : null),
+      start: clippedStart,
+      end: clippedEnd,
+      origStart,
+      origEnd,
       durMin,
-      amountMl: ml
+      fullDurMin,
+      amountMl: ml,
+      fullAmountMl: fullMl,
+      isClipped
     };
   });
 
-  const liveFeedingTimer = isToday && appState.timers?.feeding?.active && appState.timers.feeding.startTime
-    ? {
-        start: appState.timers.feeding.startTime,
-        end: now,
-        durMin: Math.max(0, Math.round((now - appState.timers.feeding.startTime) / 60000)),
-        subtype: appState.timers.feeding.subtype || ''
-      }
-    : null;
+  const feedTm = appState.timers?.feeding;
+  let liveFeedingTimer = null;
+  if (feedTm?.active && feedTm.startTime) {
+    const ovS = Math.max(feedTm.startTime, dayStart);
+    const ovE = Math.min(now, dayEnd);
+    if (ovE > ovS || (isToday && feedTm.startTime >= dayStart && feedTm.startTime <= now)) {
+      liveFeedingTimer = {
+        start: ovS,
+        end: ovE,
+        origStart: feedTm.startTime,
+        durMin: Math.max(0, Math.round((ovE - ovS) / 60000)),
+        subtype: feedTm.subtype || '',
+        isClipped: feedTm.startTime < dayStart
+      };
+    }
+  }
 
   const diaperLogs = (appState.journalLogs || [])
     .filter(l => {
@@ -1828,7 +2056,10 @@ function calcRhythmSegmentLayout(ev, dayStart, minPxFallbackPct) {
 
 function getRowFilterSummaryLabel(daySummary, filterKey) {
   if (filterKey === 'feeding') {
-    return daySummary.feedCount > 0 ? `${daySummary.feedCount} раз` : '—';
+    if (daySummary.feedCount <= 0) return '—';
+    return daySummary.feedBreakdown?.totalDurMin > 0
+      ? `${daySummary.feedCount} • ${formatMinutesHuman(daySummary.feedBreakdown.totalDurMin)}`
+      : `${daySummary.feedCount} раз`;
   }
   if (filterKey === 'awake') {
     return daySummary.awakeMin > 0 ? formatMinutesHuman(daySummary.awakeMin) : '—';
@@ -2098,13 +2329,13 @@ export function renderRhythmAnalytics() {
           ${rowRecsHtml}
           <div class="pointer-events-none absolute top-0 bottom-0 border-l border-dashed border-rose-400/70 dark:border-rose-400/50 z-10" style="left:${nowPct.toFixed(2)}%"></div>
         </div>
-        <span class="hidden sm:inline-block w-14 text-right text-[10px] font-semibold text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-200 shrink-0 tabular-nums">${escapeHtml(rowStatText)}</span>
+        <span class="hidden sm:inline-block w-16 text-right text-[10px] font-semibold text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-200 shrink-0 tabular-nums truncate">${escapeHtml(rowStatText)}</span>
         <svg class="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 group-hover:text-rose-500 shrink-0 transition" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
       </button>
     `);
   }
 
-  const labelPadCls = daysCount === 3 ? 'pl-16 pr-5 sm:pr-[84px]' : 'pl-[52px] pr-5 sm:pr-[84px]';
+  const labelPadCls = daysCount === 3 ? 'pl-16 pr-5 sm:pr-[92px]' : 'pl-[52px] pr-5 sm:pr-[92px]';
   const activeFilterObj = RHYTHM_FILTER_OPTIONS.find(o => o.key === filterKey) || RHYTHM_FILTER_OPTIONS[0];
   const compareTitle = `${daysCount === 3 ? 'Сравнение за 3 дня' : daysCount === 7 ? 'Сравнение за 7 дней' : 'Сравнение за 14 дней'}${filterKey !== 'all' ? ` • ${activeFilterObj.label}` : ''}`;
 
@@ -2166,10 +2397,11 @@ export function computeRhythmDayDetailStats(appState, dateIso, now = Date.now())
 
   for (const s of summary.sleepItems) {
     if (s.durMin > longestSleepMin) longestSleepMin = s.durMin;
+    const origDurMin = Math.round(((s.origEnd || s.end) - (s.origStart || s.start)) / 60000);
     const stDate = new Date(s.origStart || s.start);
     const stMin = stDate.getHours() * 60 + stDate.getMinutes();
     const isNight = s.sleepType === 'night' || (
-      s.sleepType !== 'day' && (stMin >= 19 * 60 + 30 || stMin < 6 * 60 + 30 || s.durMin >= 180)
+      s.sleepType !== 'day' && (stMin >= 19 * 60 + 30 || stMin < 6 * 60 + 30 || origDurMin >= 180)
     );
     if (isNight) {
       nightSleepMin += s.durMin;
@@ -2491,7 +2723,8 @@ function renderRhythmDayDetailModal({ autoScrollTimeline = false } = {}) {
     const minPct = zoom === 3 ? 0.25 : zoom === 2 ? 0.35 : 0.6;
     const { leftPct, widthPct } = calcRhythmSegmentLayout(ev, dayStart, minPct);
     const color = getRhythmSegmentColor(ev.type, ev.isDerivedAwake);
-    const timeRange = `${formatClockHHMM(ev.start)}–${formatClockHHMM(ev.end)}`;
+    const endClock = ev.end === dayEnd ? '24:00' : formatClockHHMM(ev.end);
+    const timeRange = `${formatClockHHMM(ev.start)}–${endClock}`;
     const durMin = Math.round(ev.durMs / 60000);
     const tooltip = `${ev.title} (${timeRange})`;
     const canShowRichLabel = !ev.isDerivedAwake && widthPct >= minLabelWidthPct && durMin >= (zoom === 3 ? 8 : zoom === 2 ? 12 : 25);
@@ -2583,6 +2816,7 @@ function renderRhythmDayDetailModal({ autoScrollTimeline = false } = {}) {
   const sleepPctBar = Math.min(100, Math.max(0, sleepNormPct));
   const sleepBarTone = sleepNormPct >= 90 ? 'bg-emerald-500' : sleepNormPct >= 75 ? 'bg-indigo-500' : 'bg-amber-500';
   const feedDetailsParts = [];
+  if (summary.feedBreakdown.totalDurMin > 0) feedDetailsParts.push(`всего ${formatMinutesHuman(summary.feedBreakdown.totalDurMin)}`);
   if (summary.feedBreakdown.breast > 0) feedDetailsParts.push(`грудь ${summary.feedBreakdown.breast}`);
   if (summary.feedBreakdown.bottle > 0) feedDetailsParts.push(`бут. ${summary.feedBreakdown.bottle}${summary.feedBreakdown.totalMl > 0 ? ` (${summary.feedBreakdown.totalMl} мл)` : ''}`);
   if (summary.feedBreakdown.solids > 0) feedDetailsParts.push(`прикорм ${summary.feedBreakdown.solids}`);
@@ -2686,8 +2920,9 @@ function renderRhythmDayDetailModal({ autoScrollTimeline = false } = {}) {
     ? listEvents.map(ev => {
         const dotCls = getRhythmSegmentColor(ev.type, ev.isDerivedAwake);
         const durMin = Math.round((ev.end - ev.start) / 60000);
+        const endClock = ev.end === dayEnd ? '24:00' : formatClockHHMM(ev.end);
         const timeText = durMin > 0
-          ? `${formatClockHHMM(ev.start)}–${formatClockHHMM(ev.end)}`
+          ? `${formatClockHHMM(ev.start)}–${endClock}`
           : formatClockHHMM(ev.start);
         const showAuthor = ev.author && ev.author.trim().toLowerCase() !== currentCaregiverNorm;
         const authorTag = showAuthor
@@ -2695,6 +2930,9 @@ function renderRhythmDayDetailModal({ autoScrollTimeline = false } = {}) {
           : '';
         const editBtn = ev.id
           ? `<button type="button" onclick="closeModal('modal-rhythm-day-detail'); openEditJournalLogModal('${escapeHtml(ev.id)}')" class="text-[10px] font-bold text-indigo-600 dark:text-indigo-300 hover:underline shrink-0">изм.</button>`
+          : '';
+        const clipSuffix = ev.origStart < dayStart || ev.origEnd > dayEnd
+          ? ` (часть суток • всего ${formatClockHHMM(ev.origStart)}–${formatClockHHMM(ev.origEnd)})`
           : '';
         return `
           <div class="flex items-center justify-between gap-2 py-2 px-2.5 rounded-xl bg-warmgray/60 dark:bg-slate-800/70 text-xs">
@@ -2706,7 +2944,7 @@ function renderRhythmDayDetailModal({ autoScrollTimeline = false } = {}) {
                   ${ev.isLive ? '<span class="px-1.5 py-0.5 rounded-md bg-rose-100 dark:bg-rose-950/60 text-[10px] font-bold text-rose-600 dark:text-rose-300">сейчас</span>' : ''}
                   ${authorTag}
                 </div>
-                <div class="text-[11px] text-slate-400 tabular-nums">${timeText}${ev.origStart < dayStart || ev.origEnd > dayEnd ? ' (часть суток)' : ''}</div>
+                <div class="text-[11px] text-slate-400 tabular-nums">${timeText}${clipSuffix}</div>
               </div>
             </div>
             <div class="flex items-center gap-2 shrink-0">
@@ -2783,17 +3021,18 @@ export function computeWeeklyDigestMetrics(appState, now = Date.now()) {
       const dayStart = todayStart - offset * 86400000;
       const dayEnd = dayStart + 86400000;
 
-      let daySleep = 0;
-      let daySleepCount = 0;
+      const dayIntervals = [];
       for (const s of sleepLogs) {
         const { start, end } = getLogTimeBounds(s);
         const ovS = Math.max(start, dayStart);
         const ovE = Math.min(end, dayEnd);
         if (ovE > ovS) {
-          daySleep += Math.round((ovE - ovS) / 60000);
-          daySleepCount += 1;
+          dayIntervals.push({ start: ovS, end: ovE });
         }
       }
+      const mergedDaySleep = mergeTimeIntervals(dayIntervals);
+      const daySleep = Math.round(mergedDaySleep.reduce((acc, iv) => acc + (iv.end - iv.start), 0) / 60000);
+      const daySleepCount = dayIntervals.length;
       const included = daySleep >= 60;
       if (included) {
         dailySleepMins.push(daySleep);
@@ -3368,7 +3607,8 @@ function renderJournalMetricDetailModal(metric = 'awake', dateIso = '') {
 
     const itemsHtml = summary.awakeItems.length > 0
       ? summary.awakeItems.map(it => {
-          const timeRange = `${formatClockHHMM(it.start)}–${formatClockHHMM(it.end)}`;
+          const endClock = it.end === endMs ? '24:00' : formatClockHHMM(it.end);
+          const timeRange = `${formatClockHHMM(it.start)}–${endClock}`;
           let badgeCls = 'bg-amber-100/80 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300';
           if (it.type === 'feeding' || it.type === 'feeding_solids') {
             badgeCls = 'bg-rose-100/80 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300';
@@ -3451,7 +3691,12 @@ function renderJournalMetricDetailModal(metric = 'awake', dateIso = '') {
 
     const sleepListHtml = summary.sleepItems.length > 0
       ? summary.sleepItems.map(it => {
-          const timeRange = `${formatClockHHMM(it.start)}–${formatClockHHMM(it.end)}`;
+          const endClock = it.end === endMs ? '24:00' : formatClockHHMM(it.end);
+          const timeRange = `${formatClockHHMM(it.start)}–${endClock}`;
+          const origDurMin = Math.round(((it.origEnd || it.end) - (it.origStart || it.start)) / 60000);
+          const clipNote = it.isClipped
+            ? ` (часть переходящего сна • всего ${formatClockHHMM(it.origStart)}–${formatClockHHMM(it.origEnd)}, ${formatMinutesHuman(origDurMin)})`
+            : '';
           return `
             <div class="flex items-center justify-between gap-2 py-2 px-2.5 rounded-xl bg-warmgray/70 dark:bg-slate-800/80 text-xs">
               <div class="min-w-0 space-y-0.5">
@@ -3459,7 +3704,7 @@ function renderJournalMetricDetailModal(metric = 'awake', dateIso = '') {
                   <span class="font-semibold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(it.title)}</span>
                   ${it.isLive ? '<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300">идёт сейчас</span>' : ''}
                 </div>
-                <div class="text-[11px] text-slate-400 tabular-nums">${timeRange}${it.isClipped ? ' (часть переходящего сна)' : ''}</div>
+                <div class="text-[11px] text-slate-400 tabular-nums">${timeRange}${clipNote}</div>
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <span class="font-bold tabular-nums text-slate-800 dark:text-slate-100">${formatMinutesHuman(it.durMin)}</span>
@@ -3519,15 +3764,19 @@ function renderJournalMetricDetailModal(metric = 'awake', dateIso = '') {
 
     const feedListHtml = summary.feedItems.length > 0
       ? summary.feedItems.map(it => {
-          const timeText = it.end > it.start ? `${formatClockHHMM(it.start)}–${formatClockHHMM(it.end)}` : formatClockHHMM(it.start);
+          const endClock = it.end === endMs ? '24:00' : formatClockHHMM(it.end);
+          const timeText = it.end > it.start ? `${formatClockHHMM(it.start)}–${endClock}` : formatClockHHMM(it.start);
           const metaParts = [];
           if (it.durMin > 0) metaParts.push(formatMinutesHuman(it.durMin));
           if (it.amountMl > 0) metaParts.push(`${it.amountMl} мл`);
+          const clipNote = it.isClipped
+            ? ` (часть переходящего кормления • всего ${formatClockHHMM(it.origStart)}–${formatClockHHMM(it.origEnd)}${it.fullDurMin > 0 ? `, ${formatMinutesHuman(it.fullDurMin)}` : ''})`
+            : '';
           return `
             <div class="flex items-center justify-between gap-2 py-2 px-2.5 rounded-xl bg-warmgray/70 dark:bg-slate-800/80 text-xs">
               <div class="min-w-0 space-y-0.5">
                 <div class="font-semibold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(it.title)}</div>
-                <div class="text-[11px] text-slate-400 tabular-nums">${timeText}${metaParts.length > 0 ? ` • ${metaParts.join(' • ')}` : ''}</div>
+                <div class="text-[11px] text-slate-400 tabular-nums">${timeText}${metaParts.length > 0 ? ` • ${metaParts.join(' • ')}` : ''}${clipNote}</div>
               </div>
               ${renderEditButton(it.id)}
             </div>
@@ -3537,9 +3786,14 @@ function renderJournalMetricDetailModal(metric = 'awake', dateIso = '') {
 
     const liveFeedNoteHtml = summary.liveFeedingTimer
       ? `<div class="p-2.5 rounded-xl bg-rose-50/80 dark:bg-rose-950/35 border border-rose-200/70 dark:border-rose-800/60 text-[11px] text-rose-800 dark:text-rose-200">
-           Сейчас идёт кормление с <strong>${formatClockHHMM(summary.liveFeedingTimer.start)}</strong> (${formatMinutesHuman(summary.liveFeedingTimer.durMin)}) — его минуты уже учтены в бодрствовании, а в счётчик кормлений оно попадёт после остановки таймера.
+           Сейчас идёт кормление с <strong>${formatClockHHMM(summary.liveFeedingTimer.start)}</strong> (${formatMinutesHuman(summary.liveFeedingTimer.durMin)}${summary.liveFeedingTimer.isClipped ? ` в эти сутки, начато в ${formatClockHHMM(summary.liveFeedingTimer.origStart)}` : ''}) — его минуты уже учтены в бодрствовании, а в счётчик кормлений оно попадёт после остановки таймера.
          </div>`
       : '';
+
+    const feedMetricLine = [
+      fb.totalDurMin > 0 ? `Длительность: <span class="font-bold">${formatMinutesHuman(fb.totalDurMin)}</span>` : '',
+      fb.totalMl > 0 ? `Объём: <span class="font-bold">${fb.totalMl} мл</span>` : ''
+    ].filter(Boolean).join(' • ') || `Интервал: ~${formatMinutesHuman(norms.feedIntervalMin)}`;
 
     contentHtml = `
       <div class="p-3.5 rounded-2xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-800/60 flex items-center justify-between gap-3">
@@ -3549,21 +3803,21 @@ function renderJournalMetricDetailModal(metric = 'awake', dateIso = '') {
         </div>
         <div class="text-right text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5">
           <div>${summaryParts.length > 0 ? escapeHtml(summaryParts.join(' • ')) : 'Нет записей'}</div>
-          <div>${fb.totalMl > 0 ? `Объём: <span class="font-bold">${fb.totalMl} мл</span>` : (fb.totalDurMin > 0 ? `Длительность: <span class="font-bold">${formatMinutesHuman(fb.totalDurMin)}</span>` : `Интервал: ~${formatMinutesHuman(norms.feedIntervalMin)}`)}</div>
+          <div>${feedMetricLine}</div>
         </div>
       </div>
 
       <div class="space-y-1.5">
         <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Что это значит</h4>
         <p class="text-xs sm:text-[13px] text-slate-700 dark:text-slate-200 leading-relaxed">
-          Количество завершённых прикладываний к груди, кормлений из бутылочки и приёмов прикорма, начавшихся в выбранные сутки (00:00–24:00).
+          Количество и длительность завершённых кормлений и приёмов прикорма в границах выбранных суток (00:00–24:00).
         </p>
       </div>
 
       <div class="space-y-2">
         <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Откуда складывается расчёт</h4>
         <div class="p-3 rounded-2xl bg-warmgray/60 dark:bg-slate-800/60 border border-stone-200/70 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
-          <div>• Считаются все сохранённые записи типов «Кормление» и «Прикорм» со временем начала в выбранный день.</div>
+          <div>• Учитываются все сохранённые записи «Кормление» и «Прикорм», пересекающие эти сутки — переходящее через полночь кормление делится ровно по границе 00:00.</div>
           <div>• Длительность кормлений и прикорма автоматически входит в дневное время бодрствования (если не совпадает со сном).</div>
         </div>
         ${liveFeedNoteHtml}
@@ -3654,7 +3908,7 @@ export function renderJournalDayStats() {
       <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
     </button>
     <button type="button" onclick="openJournalMetricDetail('feeding', '${safeDateIso}')" title="Нажмите, чтобы посмотреть детали кормлений" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-300 border border-rose-200/60 dark:border-rose-800/50 font-semibold active:scale-[0.97] transition cursor-pointer">
-      <span>Кормлений: ${summary.feedCount}</span>
+      <span>Кормлений: ${summary.feedCount}${summary.feedBreakdown.totalDurMin > 0 ? ` • ${formatMinutesHuman(summary.feedBreakdown.totalDurMin)}` : ''}</span>
       ${statInfoIcon}
     </button>
     <button type="button" onclick="openJournalMetricDetail('sleep', '${safeDateIso}')" title="Нажмите, чтобы посмотреть из чего складывается сон" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/50 font-semibold active:scale-[0.97] transition cursor-pointer">
@@ -3797,10 +4051,17 @@ export function renderJournalLogsList() {
     todayBtn.classList.toggle('hidden', isToday);
   }
 
-  const dayLogs = (appState.journalLogs || []).filter(l => {
-    const s = l.startTime || 0;
-    return s >= startMs && s < endMs;
-  });
+  const dayLogs = (appState.journalLogs || [])
+    .filter(l => {
+      const { start: s, end: e } = getLogTimeBounds(l);
+      if (!s) return false;
+      return e > s ? (s < endMs && e > startMs) : (s >= startMs && s < endMs);
+    })
+    .sort((a, b) => {
+      const aStart = Math.max(getLogTimeBounds(a).start, startMs);
+      const bStart = Math.max(getLogTimeBounds(b).start, startMs);
+      return bStart - aStart;
+    });
 
   const activeTimers = isToday ? collectActiveJournalTimers(appState, startMs, Date.now()) : [];
 
@@ -3812,7 +4073,9 @@ export function renderJournalLogsList() {
     if (allLogs.length > 0) {
       let latestTs = 0;
       for (const l of allLogs) {
-        const t = Number(l?.startTime || l?.endTime || 0);
+        const { start, end } = getLogTimeBounds(l);
+        if (!start) continue;
+        const t = end > start ? (end - 1) : start;
         if (t > latestTs) latestTs = t;
       }
       if (latestTs) {
@@ -3882,8 +4145,20 @@ export function renderJournalLogsList() {
           : log.type === 'walk'
             ? 'bg-emerald-500'
             : 'bg-sky-500';
-    const timeStr = formatClockHHMM(log.startTime);
-    const endStr = log.endTime && log.endTime !== log.startTime ? ` – ${formatClockHHMM(log.endTime)}` : '';
+    const { start: origStart, end: origEnd } = getLogTimeBounds(log);
+    const hasInterval = origEnd > origStart;
+    const isClipped = hasInterval && (origStart < startMs || origEnd > endMs);
+    const ovS = hasInterval ? Math.max(origStart, startMs) : origStart;
+    const ovE = hasInterval ? Math.min(origEnd, endMs) : origEnd;
+    const dayPartMin = hasInterval ? Math.round((ovE - ovS) / 60000) : (Number(log.durationMin) || 0);
+    const fullDurMin = hasInterval ? Math.round((origEnd - origStart) / 60000) : (Number(log.durationMin) || 0);
+
+    const timeStr = formatClockHHMM(ovS);
+    const endStr = hasInterval && ovE > ovS ? ` – ${ovE === endMs ? '24:00' : formatClockHHMM(ovE)}` : '';
+    const clippedNote = isClipped
+      ? `<span class="text-slate-400/90">• ${dayPartMin > 0 ? `${formatMinutesHuman(dayPartMin)} в эти сутки ` : ''}(всего ${formatClockHHMM(origStart)}–${formatClockHHMM(origEnd)}${fullDurMin > 0 ? `, ${formatMinutesHuman(fullDurMin)}` : ''})</span>`
+      : '';
+    const displayTitle = formatDisplayLogTitle(log, isClipped && dayPartMin > 0 ? dayPartMin : null);
     const safeId = escapeHtml(log.id);
     const autoBadge = log.autoGenerated
       ? '<span class="ml-1.5 inline-block px-1.5 py-0.5 rounded-md bg-amber-100/80 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 text-[10px] font-semibold align-middle">авто</span>'
@@ -3898,9 +4173,10 @@ export function renderJournalLogsList() {
         <div class="flex items-start gap-2.5 min-w-0">
           <span class="w-2.5 h-2.5 rounded-full ${dotColor} mt-1.5 shrink-0"></span>
           <div class="min-w-0">
-            <div class="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 break-words">${escapeHtml(formatDisplayLogTitle(log))}${autoBadge}</div>
-            <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400 mt-0.5">
+            <div class="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 break-words">${escapeHtml(displayTitle)}${autoBadge}</div>
+            <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400 mt-0.5 tabular-nums">
               <span>${timeStr}${endStr}</span>
+              ${clippedNote}
               ${authorTag}
             </div>
           </div>
@@ -3921,6 +4197,7 @@ export function renderJournalLogsList() {
 }
 
 export function renderJournalTab() {
+  renderBreastfeedingWeanPrompt();
   renderJournalTimersUI();
   renderRhythmAnalytics();
   renderWeeklyDigest();

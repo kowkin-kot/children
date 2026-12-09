@@ -110,6 +110,8 @@ import {
   renderDevelopmentTab
 } from './tabs/development.js';
 import {
+  acceptBreastfeedingWeanPrompt,
+  dismissBreastfeedingWeanPrompt,
   setFeedingSubtype,
   setFeedingFirstBreast,
   switchFeedingToBothDuringTimer,
@@ -324,6 +326,8 @@ Object.assign(window, {
   jumpToCurrentBabyWeek,
   selectWeek,
   toggleMilestone,
+  acceptBreastfeedingWeanPrompt,
+  dismissBreastfeedingWeanPrompt,
   setFeedingSubtype,
   setFeedingFirstBreast,
   switchFeedingToBothDuringTimer,

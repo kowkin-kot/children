@@ -288,6 +288,9 @@
 
     <!-- ==================== ВКЛАДКА 2: ЖУРНАЛ И 24-ЧАСОВАЯ АНАЛИТИКА ==================== -->
     <section id="tab-journal" class="tab-section hidden space-y-4 animate-fade-in">
+      <!-- Предложение завершить грудное кормление по возрасту -->
+      <div id="breastfeeding-wean-prompt" class="hidden"></div>
+
       <!-- Живые таймеры -->
       <div class="grid grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-3">
         <!-- Таймер кормления -->
@@ -302,7 +305,7 @@
             <span id="timer-feeding-display" class="font-mono font-bold text-base text-rose-500">00:00</span>
           </div>
 
-          <div class="grid grid-cols-5 gap-1">
+          <div id="feeding-subtypes-grid" class="grid grid-cols-5 gap-1">
             <button type="button" onclick="setFeedingSubtype('left')" data-feed-sub="left" class="feed-sub-btn py-1.5 rounded-lg text-[11px] font-bold bg-rose-500 text-white transition">Левая</button>
             <button type="button" onclick="setFeedingSubtype('right')" data-feed-sub="right" class="feed-sub-btn py-1.5 rounded-lg text-[11px] font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition">Правая</button>
             <button type="button" onclick="setFeedingSubtype('both')" data-feed-sub="both" class="feed-sub-btn py-1.5 rounded-lg text-[11px] font-bold bg-warmgray dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition">Обе</button>
@@ -853,6 +856,14 @@
             <div class="text-[11px] text-slate-500 dark:text-slate-400">Приложение будет открываться в тёмном режиме «для одной руки» с 23:00 до 06:00</div>
           </div>
           <input type="checkbox" id="profile-auto-night-checkbox" class="w-4 h-4 accent-rose-500 shrink-0" />
+        </label>
+
+        <label class="flex items-center justify-between gap-3 p-3 rounded-2xl bg-warmgray/70 dark:bg-slate-800/70 border border-stone-200/70 dark:border-slate-700 cursor-pointer">
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-slate-800 dark:text-slate-100">Закончить грудное кормление</div>
+            <div class="text-[11px] text-slate-500 dark:text-slate-400">Скроет кнопки выбора груди — останется только кормление продуктами, смесями и напитками (прежние записи сохранятся)</div>
+          </div>
+          <input type="checkbox" id="profile-breastfeeding-ended-checkbox" class="w-4 h-4 accent-rose-500 shrink-0" />
         </label>
 
         <div class="rounded-2xl bg-warmgray/70 dark:bg-slate-800/70 border border-stone-200/70 dark:border-slate-700 p-3.5 space-y-2.5">

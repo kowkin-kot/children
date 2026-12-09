@@ -39,6 +39,21 @@ const VOICE_EXAMPLES = [
   'Витамин D3'
 ];
 
+const VOICE_EXAMPLES_NO_BF = [
+  'Бутылочка смесь 150 мл',
+  'Прикорм каша 150 г',
+  'Пюре яблоко 80 г',
+  'Малыш уснул',
+  'Проснулся',
+  'Дневной сон 1 час 20 минут',
+  'Спал с 14:00 до 15:10',
+  'Прогулка 45 минут',
+  'Мокрый подгузник',
+  'Грязный подгузник',
+  'Купание',
+  'Витамин D3'
+];
+
 const RU_NUM_WORDS = {
   'ноль': 0, 'нуль': 0,
   'один': 1, 'одна': 1, 'одну': 1, 'одно': 1, 'первый': 1, 'первого': 1,
@@ -750,7 +765,14 @@ export function parseRussianVoiceCommand(rawText, appState = store.appState, now
     || t.volumeMl > 0;
 
   if (hasFeedingSignal) {
-    let subtype = timers.feeding?.subtype || 'left';
+    const bfEnded = Boolean(appState?.breastfeedingEnded);
+    const rawTimerSub = timers.feeding?.subtype;
+    let subtype = ['left', 'right', 'both', 'bottle'].includes(rawTimerSub)
+      ? rawTimerSub
+      : (bfEnded ? 'bottle' : 'left');
+    if (bfEnded && ['left', 'right', 'both'].includes(subtype)) {
+      subtype = 'bottle';
+    }
     let firstBreast = timers.feeding?.firstBreast === 'right' ? 'right' : 'left';
     let bottleContent = 'Смесь';
 
@@ -1228,9 +1250,11 @@ function renderVoiceModalUI() {
     applyBtn.disabled = !canApply;
   }
 
-  if (examplesWrap && !examplesWrap.dataset.rendered) {
-    examplesWrap.dataset.rendered = '1';
-    examplesWrap.innerHTML = VOICE_EXAMPLES.map(ex => `
+  const bfEndedKey = String(Boolean(store.appState?.breastfeedingEnded));
+  if (examplesWrap && examplesWrap.dataset.bfEnded !== bfEndedKey) {
+    examplesWrap.dataset.bfEnded = bfEndedKey;
+    const list = store.appState?.breastfeedingEnded ? VOICE_EXAMPLES_NO_BF : VOICE_EXAMPLES;
+    examplesWrap.innerHTML = list.map(ex => `
       <button type="button" onclick="pickVoiceExample('${ex.replace(/'/g, "\\'")}')" class="px-2.5 py-1.5 rounded-xl bg-warmgray/80 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/50 border border-stone-200/70 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition active:scale-[0.97]">
         ${escapeHtml(ex)}
       </button>
@@ -1273,7 +1297,9 @@ function startSpeechSession() {
       voiceState.isListening = true;
       voiceState.interim = '';
       voiceState.statusTone = 'listening';
-      voiceState.statusMessage = 'Слушаю… Скажите событие (например: «Левая грудь 15 минут» или «Малыш уснул»)';
+      voiceState.statusMessage = store.appState?.breastfeedingEnded
+        ? 'Слушаю… Скажите событие (например: «Бутылочка смесь 150 мл» или «Малыш уснул»)'
+        : 'Слушаю… Скажите событие (например: «Левая грудь 15 минут» или «Малыш уснул»)';
       renderVoiceModalUI();
     };
 

@@ -328,7 +328,8 @@ function buildMetricsContext(appState) {
     perfectDaysCount,
     familyTeamScore,
     uniqueFamilyCount,
-    milkFeedingEnded: Boolean(appState?.milkFeedingEnded)
+    milkFeedingEnded: Boolean(appState?.milkFeedingEnded),
+    breastfeedingEnded: Boolean(appState?.breastfeedingEnded)
   };
 }
 
@@ -912,7 +913,7 @@ export function evaluateAchievements(appState = store.appState) {
       progressPct = Math.max(0, Math.min(100, Math.round((localVal / span) * 100)));
     }
 
-    const isOptionalHidden = Boolean(def.optionalIfNoBf && ctx.milkFeedingEnded && effectiveTier === 0 && res.value === 0);
+    const isOptionalHidden = Boolean(def.optionalIfNoBf && (ctx.milkFeedingEnded || ctx.breastfeedingEnded) && effectiveTier === 0 && res.value === 0);
 
     return {
       ...def,

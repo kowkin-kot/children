@@ -41,6 +41,8 @@ export function createDefaultState(babyName = '', babyDob = '') {
     journalLogs: [],
     milkBank: [],
     milkFeedingEnded: false,
+    breastfeedingEnded: false,
+    breastfeedingWeanPromptDismissed: false,
     rhythmDays: 7,
     solidsMatrix: {},
     customSolidsFoods: [],
@@ -520,6 +522,8 @@ export function mergeStateWithDefaults(rawState) {
         .sort((a, b) => (b.pumpedAt || 0) - (a.pumpedAt || 0))
       : [],
     milkFeedingEnded: Boolean(rawState.milkFeedingEnded),
+    breastfeedingEnded: Boolean(rawState.breastfeedingEnded),
+    breastfeedingWeanPromptDismissed: Boolean(rawState.breastfeedingWeanPromptDismissed),
     solidsMatrix: rawState.solidsMatrix && typeof rawState.solidsMatrix === 'object' ? { ...rawState.solidsMatrix } : {},
     customSolidsFoods: Array.isArray(rawState.customSolidsFoods) ? rawState.customSolidsFoods : [],
     familyMembers: Array.isArray(rawState.familyMembers) ? rawState.familyMembers.filter(m => typeof m === 'string' && m.trim()) : [],
@@ -1131,6 +1135,8 @@ export function mergeAccountStates(statesList) {
     babyGender: (bestProfileTs > 0 ? profileWinner.babyGender : '') || explicitGender || latestNorm.babyGender || 'girl',
     autoNightAfter23: bestProfileTs > 0 ? Boolean(profileWinner.autoNightAfter23) : Boolean(latestNorm.autoNightAfter23),
     milkFeedingEnded: bestProfileTs > 0 ? Boolean(profileWinner.milkFeedingEnded) : Boolean(latestNorm.milkFeedingEnded),
+    breastfeedingEnded: bestProfileTs > 0 ? Boolean(profileWinner.breastfeedingEnded) : Boolean(latestNorm.breastfeedingEnded),
+    breastfeedingWeanPromptDismissed: bestProfileTs > 0 ? Boolean(profileWinner.breastfeedingWeanPromptDismissed) : Boolean(latestNorm.breastfeedingWeanPromptDismissed),
     profileUpdatedAt: Math.max(0, bestProfileTs),
     themeMode: uiWinner.themeMode || latestNorm.themeMode || 'auto',
     selectedWeek: uiWinner.selectedWeek || latestNorm.selectedWeek || 1,
@@ -1326,6 +1332,10 @@ export function getCurrentCaregiverName() {
   return readCaregiverName(store.currentAccountLogin);
 }
 
+export function isBreastfeedingEnded(appState = store.appState) {
+  return Boolean(appState?.breastfeedingEnded);
+}
+
 export function calculateBabyAge(dobIso) {
   const dob = new Date(dobIso || getTodayIso());
   const now = new Date();
@@ -1512,26 +1522,33 @@ export function computeHereAndNowMetrics() {
     const dObj = new Date(dayStart);
     const dateLabel = `${String(dObj.getDate()).padStart(2, '0')}.${String(dObj.getMonth() + 1).padStart(2, '0')}`;
 
-    let daySleepMin = 0;
-    const daySleeps = [];
+    const daySleepIntervals = [];
     (appState.journalLogs || []).forEach(log => {
       if (log.type !== 'sleep') return;
-      const s = log.startTime || 0;
-      const e = log.endTime || (s + (Number(log.durationMin) || 0) * 60000);
+      const s = Number(log.startTime) || 0;
+      if (!s) return;
+      const e = Math.max(s, Number(log.endTime) || (s + (Number(log.durationMin) || 0) * 60000));
       const overlapStart = Math.max(s, dayStart);
       const overlapEnd = Math.min(e, dayEnd);
       if (overlapEnd > overlapStart) {
-        daySleepMin += Math.round((overlapEnd - overlapStart) / 60000);
-      }
-      if (s >= dayStart && s < dayEnd) {
-        daySleeps.push({ start: s, end: e });
+        daySleepIntervals.push({ start: overlapStart, end: overlapEnd });
       }
     });
 
+    daySleepIntervals.sort((a, b) => a.start - b.start || a.end - b.end);
+    const mergedDaySleeps = [];
+    for (const iv of daySleepIntervals) {
+      if (mergedDaySleeps.length === 0 || iv.start > mergedDaySleeps[mergedDaySleeps.length - 1].end) {
+        mergedDaySleeps.push({ start: iv.start, end: iv.end });
+      } else if (iv.end > mergedDaySleeps[mergedDaySleeps.length - 1].end) {
+        mergedDaySleeps[mergedDaySleeps.length - 1].end = iv.end;
+      }
+    }
+    const daySleepMin = Math.round(mergedDaySleeps.reduce((acc, iv) => acc + (iv.end - iv.start), 0) / 60000);
+
     let dayOverfatigueCount = 0;
-    daySleeps.sort((a, b) => a.start - b.start);
-    for (let j = 1; j < daySleeps.length; j++) {
-      const gapMin = Math.round((daySleeps[j].start - daySleeps[j - 1].end) / 60000);
+    for (let j = 1; j < mergedDaySleeps.length; j++) {
+      const gapMin = Math.round((mergedDaySleeps[j].start - mergedDaySleeps[j - 1].end) / 60000);
       if (gapMin > norms.wakeWindowMin + 25 && gapMin < 600) {
         overfatigueCount++;
         dayOverfatigueCount++;
@@ -1539,8 +1556,10 @@ export function computeHereAndNowMetrics() {
     }
 
     const hasLogsThatDay = (appState.journalLogs || []).some(l => {
-      const t = l.startTime || 0;
-      return t >= dayStart && t < dayEnd;
+      const s = Number(l?.startTime) || 0;
+      if (!s) return false;
+      const e = Math.max(s, Number(l.endTime) || (s + (Number(l.durationMin) || 0) * 60000));
+      return e > s ? (s < dayEnd && e > dayStart) : (s >= dayStart && s < dayEnd);
     });
 
     const isToday = i === 0;

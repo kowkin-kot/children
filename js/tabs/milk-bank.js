@@ -208,8 +208,10 @@ export function computeMilkBankStats(now = Date.now()) {
     const ts = Number(log.startTime) || 0;
     if (!ts) continue;
     if (log.milkBatchId) seenBatchIds.add(log.milkBatchId);
+    const endTs = Math.max(ts, Number(log.endTime) || (ts + (Number(log.durationMin) || 0) * 60000));
     pumpEvents.push({
       ts,
+      endTs,
       leftMl: Math.max(0, Number(log.leftMl) || 0),
       rightMl: Math.max(0, Number(log.rightMl) || 0),
       totalMl: Math.max(0, Number(log.totalMl) || ((Number(log.leftMl) || 0) + (Number(log.rightMl) || 0)))
@@ -218,8 +220,10 @@ export function computeMilkBankStats(now = Date.now()) {
 
   for (const b of allBatches) {
     if (!b || seenBatchIds.has(b.id)) continue;
+    const ts = Number(b.pumpedAt) || 0;
     pumpEvents.push({
-      ts: Number(b.pumpedAt) || 0,
+      ts,
+      endTs: ts,
       leftMl: Math.max(0, Number(b.leftMl) || 0),
       rightMl: Math.max(0, Number(b.rightMl) || 0),
       totalMl: Math.max(0, Number(b.initialMl || b.totalMl) || 0)
@@ -237,17 +241,25 @@ export function computeMilkBankStats(now = Date.now()) {
   let weekSessions = 0;
 
   for (const ev of pumpEvents) {
-    if (ev.ts >= todayStart && ev.ts < todayEnd) {
+    const hasInterval = ev.endTs > ev.ts;
+    if (hasInterval ? (ev.ts < todayEnd && ev.endTs > todayStart) : (ev.ts >= todayStart && ev.ts < todayEnd)) {
+      const ovS = Math.max(ev.ts, todayStart);
+      const ovE = Math.min(ev.endTs, todayEnd);
+      const ratio = hasInterval ? ((ovE - ovS) / (ev.endTs - ev.ts)) : 1;
       todaySessions++;
-      todayLeftMl += ev.leftMl;
-      todayRightMl += ev.rightMl;
-      todayTotalMl += ev.totalMl;
+      todayLeftMl += Math.round(ev.leftMl * ratio);
+      todayRightMl += Math.round(ev.rightMl * ratio);
+      todayTotalMl += Math.round(ev.totalMl * ratio);
     }
-    if (ev.ts >= weekStart && ev.ts <= now + 60000) {
+    const weekEndBound = now + 60000;
+    if (hasInterval ? (ev.ts <= weekEndBound && ev.endTs > weekStart) : (ev.ts >= weekStart && ev.ts <= weekEndBound)) {
+      const ovS = Math.max(ev.ts, weekStart);
+      const ovE = Math.min(ev.endTs, weekEndBound);
+      const ratio = hasInterval ? ((ovE - ovS) / (ev.endTs - ev.ts)) : 1;
       weekSessions++;
-      weekLeftMl += ev.leftMl;
-      weekRightMl += ev.rightMl;
-      weekTotalMl += ev.totalMl;
+      weekLeftMl += Math.round(ev.leftMl * ratio);
+      weekRightMl += Math.round(ev.rightMl * ratio);
+      weekTotalMl += Math.round(ev.totalMl * ratio);
     }
   }
 
