@@ -4,7 +4,8 @@ import { store, calculateBabyAge } from './state.js';
 import {
   escapeHtml,
   openModal,
-  closeModal
+  closeModal,
+  triggerHaptic
 } from './utils.js';
 import { FIRST_100_FOODS, MAJOR_ALLERGENS } from './tabs/solids-matrix.js';
 
@@ -1428,6 +1429,7 @@ function showNextUnlockToast() {
   }
 
   box.classList.remove('opacity-0', '-translate-y-4', 'pointer-events-none');
+  triggerHaptic('success');
 
   if (activeUnlockToastTimer) clearTimeout(activeUnlockToastTimer);
   activeUnlockToastTimer = setTimeout(() => {

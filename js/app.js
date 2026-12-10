@@ -7,7 +7,15 @@ import {
   readLocalAccounts,
   readLocalSession
 } from './state.js';
-import { getTodayIso, bindRuDateInputs, closeModal, scrollPageToTop } from './utils.js';
+import {
+  getTodayIso,
+  bindRuDateInputs,
+  closeModal,
+  scrollPageToTop,
+  initGlobalHapticFeedback,
+  setHapticsEnabled,
+  replayAnimationClass
+} from './utils.js';
 import {
   setupPwaManifestAndIcons,
   downloadAppIconPng,
@@ -53,6 +61,7 @@ import {
   generateFamilyInviteUI,
   revokeFamilyInviteUI,
   copyFamilyInviteCode,
+  previewHapticsSetting,
   saveProfileSettings
 } from './ui-shell.js';
 import {
@@ -174,6 +183,11 @@ import {
 } from './tabs/health.js';
 import {
   setGrowthMetric,
+  setGrowthZoom,
+  shiftGrowthChartScroll,
+  scrollGrowthChartToCurrentAge,
+  onGrowthChartScroll,
+  selectGrowthPoint,
   addGrowthRecord,
   deleteGrowthRecord,
   renderGrowthTab
@@ -205,6 +219,16 @@ import {
   addPackingCustomItem,
   deletePackingCustomItem
 } from './tabs/advice-tools.js';
+import {
+  renderQuietNapCalculator,
+  updateQuietNapLiveClock,
+  setQuietNapScenario,
+  setQuietNapCustomMinutes,
+  setQuietNapPlanStartMode,
+  setQuietNapPlanStartTime,
+  toggleQuietNapSleepTimer,
+  toggleQuietNapActivityCheck
+} from './tabs/quiet-nap.js';
 import { addDiaryEntry, deleteDiaryEntry, renderDiaryTab } from './tabs/diary.js';
 import {
   syncAchievementsState,
@@ -228,10 +252,17 @@ import {
 } from './tabs/voice-input.js';
 
 function switchTab(tabName, options = {}) {
+  const changedTab = store.activeTab !== tabName;
   store.activeTab = tabName;
+  let activeSection = null;
   document.querySelectorAll('.tab-section').forEach(sec => {
-    sec.classList.toggle('hidden', sec.id !== `tab-${tabName}`);
+    const isMatch = sec.id === `tab-${tabName}`;
+    sec.classList.toggle('hidden', !isMatch);
+    if (isMatch) activeSection = sec;
   });
+  if (activeSection && (changedTab || options?.animate)) {
+    replayAnimationClass(activeSection, 'tab-enter-anim');
+  }
 
   document.querySelectorAll('.desktop-nav-btn').forEach(btn => {
     const isCurrent = btn.getAttribute('data-tab') === tabName;
@@ -277,6 +308,7 @@ function enterMainApp() {
   const gate = document.getElementById('auth-gate-screen');
   if (gate) gate.classList.add('hidden');
   applyThemeMode(store.appState.themeMode || 'auto');
+  setHapticsEnabled(store.appState.hapticsEnabled !== false);
   renderPwaInstallUI();
   syncAchievementsState({ silent: true });
   renderAll();
@@ -307,6 +339,7 @@ Object.assign(hooks, {
   renderMilkBankModal,
   renderJournalLogsList,
   renderProfileAchievementsCard,
+  renderQuietNapCalculator,
   syncAchievementsBeforeSave: () => syncAchievementsState({ silent: !store.appState.achievementsInitialized })
 });
 
@@ -378,6 +411,11 @@ Object.assign(window, {
   toggleCustomVisitDone,
   deleteCustomVisitFromModal,
   setGrowthMetric,
+  setGrowthZoom,
+  shiftGrowthChartScroll,
+  scrollGrowthChartToCurrentAge,
+  onGrowthChartScroll,
+  selectGrowthPoint,
   addGrowthRecord,
   deleteGrowthRecord,
   renderSymptoms,
@@ -403,9 +441,16 @@ Object.assign(window, {
   resetPackingListChecks,
   addPackingCustomItem,
   deletePackingCustomItem,
+  setQuietNapScenario,
+  setQuietNapCustomMinutes,
+  setQuietNapPlanStartMode,
+  setQuietNapPlanStartTime,
+  toggleQuietNapSleepTimer,
+  toggleQuietNapActivityCheck,
   addDiaryEntry,
   deleteDiaryEntry,
   closeModal,
+  previewHapticsSetting,
   saveProfileSettings,
   selectProfileGender,
   selectProfileCaregiverRole,
@@ -483,6 +528,7 @@ async function initApp() {
   if (diaryDate && !diaryDate.value) diaryDate.value = todayIso;
 
   bindRuDateInputs();
+  initGlobalHapticFeedback();
   initPwaListeners();
   registerAppServiceWorker().catch(() => {});
   setupPwaManifestAndIcons();
@@ -531,6 +577,7 @@ async function initApp() {
     updateLiveTimersClock();
     updateNightModeClock();
     updatePumpingTimerClock();
+    updateQuietNapLiveClock();
   }, 1000);
 
   setInterval(() => {
@@ -545,6 +592,9 @@ async function initApp() {
     }
     if (store.activeTab === 'diary') {
       renderMilkBankSummary();
+    }
+    if (store.activeTab === 'symptoms') {
+      renderQuietNapCalculator();
     }
     renderMilkBankModal();
   }, 30000);

@@ -1,7 +1,7 @@
 // Вкладка 6: Дневник достижений и заметок
 
 import { store, hooks, getCurrentCaregiverName, markDeletedId } from '../state.js';
-import { escapeHtml, generateEntityId, getTodayIso, formatDateRu, showToast } from '../utils.js';
+import { escapeHtml, generateEntityId, getTodayIso, formatDateRu, showToast, triggerHaptic } from '../utils.js';
 import { saveAppState } from '../firebase.js';
 
 export function addDiaryEntry(e) {
@@ -30,6 +30,7 @@ export function addDiaryEntry(e) {
 
   saveAppState();
   renderDiaryTab();
+  triggerHaptic('success');
   showToast('Запись сохранена в дневник');
 }
 
@@ -38,6 +39,7 @@ export function deleteDiaryEntry(entryId) {
   store.appState.diaryEntries = (store.appState.diaryEntries || []).filter(e => e.id !== entryId);
   saveAppState();
   renderDiaryTab();
+  triggerHaptic('warning');
   showToast('Запись удалена');
 }
 

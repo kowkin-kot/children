@@ -20,7 +20,8 @@ import {
   syncRuDateDisplays,
   openModal,
   closeModal,
-  showToast
+  showToast,
+  triggerHaptic
 } from '../utils.js';
 import { saveAppState } from '../firebase.js';
 
@@ -149,6 +150,7 @@ export function saveToothRecord(e) {
   closeModal('modal-tooth');
   saveAppState();
   renderTeethChart();
+  triggerHaptic('success');
   showToast('Данные зуба сохранены');
 }
 
@@ -261,6 +263,7 @@ export function saveVaccineRecord(e) {
   closeModal('modal-vaccine');
   saveAppState();
   renderVaccinesList();
+  triggerHaptic('success');
   showToast('Отметка о прививке сохранена');
 }
 
@@ -686,6 +689,7 @@ export function saveCheckupRecord(e) {
   saveAppState();
   renderDoctorsSection();
   hooks.evaluateSmartNotifications();
+  triggerHaptic('success');
   showToast('Данные диспансеризации сохранены');
 }
 
@@ -759,6 +763,7 @@ export function saveCustomVisit(e) {
   saveAppState();
   renderDoctorsSection();
   hooks.evaluateSmartNotifications();
+  triggerHaptic('success');
   showToast(isEdit ? 'Визит обновлён' : 'Визит к врачу добавлен');
 }
 
@@ -772,6 +777,7 @@ export function toggleCustomVisitDone(visitId, event) {
   saveAppState();
   renderDoctorsSection();
   hooks.evaluateSmartNotifications();
+  triggerHaptic('success');
   showToast(target.status === 'done' ? 'Визит отмечен как пройденный' : 'Визит возвращён в план');
 }
 
@@ -784,6 +790,7 @@ export function deleteCustomVisitFromModal() {
   saveAppState();
   renderDoctorsSection();
   hooks.evaluateSmartNotifications();
+  triggerHaptic('warning');
   showToast('Запись о визите удалена');
 }
 

@@ -4,7 +4,9 @@ import { getWeekData, getInterpolatedWhoForMonth } from '../data.js';
 import { MOM_SUPPORT_BY_WEEK } from '../data/mom-support.js';
 import { store, calculateBabyAge } from '../state.js';
 import { saveAppState } from '../firebase.js';
-import { escapeHtml } from '../utils.js';
+import { escapeHtml, triggerHaptic } from '../utils.js';
+
+let justCheckedMilestoneKey = '';
 
 export function filterWeekRange(start, end) {
   store.appState.weekRangeStart = start;
@@ -42,12 +44,16 @@ export function selectWeek(weekNum) {
 
 export function toggleMilestone(weekNum, idx) {
   const key = `${weekNum}_${idx}`;
-  store.appState.completedMilestones[key] = !store.appState.completedMilestones[key];
+  const nextVal = !store.appState.completedMilestones[key];
+  store.appState.completedMilestones[key] = nextVal;
   if (!store.appState.milestoneUpdatedAt || typeof store.appState.milestoneUpdatedAt !== 'object') {
     store.appState.milestoneUpdatedAt = {};
   }
-  store.appState.milestoneUpdatedAt[key] = Date.now();
+  const prevTs = Number(store.appState.milestoneUpdatedAt[key]) || 0;
+  store.appState.milestoneUpdatedAt[key] = Math.max(Date.now(), prevTs + 1);
+  justCheckedMilestoneKey = nextVal ? key : '';
   saveAppState();
+  triggerHaptic('soft');
   renderDevelopmentTab();
 }
 
@@ -166,10 +172,12 @@ export function renderDevelopmentTab() {
       </div>
       <div class="space-y-2">
         ${items.map((item, idx) => {
-          const checked = Boolean(appState.completedMilestones[`${sel}_${idx}`]);
+          const mKey = `${sel}_${idx}`;
+          const checked = Boolean(appState.completedMilestones[mKey]);
+          const popCls = checked && justCheckedMilestoneKey === mKey ? ' check-pop-anim' : '';
           const catColor = categoryColorMap[item.category] || 'text-slate-400';
           return `
-            <button type="button" role="checkbox" aria-checked="${checked ? 'true' : 'false'}" onclick="toggleMilestone(${sel}, ${idx})" class="w-full text-left flex items-start gap-3 p-3 rounded-2xl bg-warmgray/60 dark:bg-slate-800/70 hover:bg-rose-50/60 dark:hover:bg-slate-800 active:scale-[0.99] cursor-pointer select-none transition">
+            <button type="button" role="checkbox" aria-checked="${checked ? 'true' : 'false'}" onclick="toggleMilestone(${sel}, ${idx})" class="w-full text-left flex items-start gap-3 p-3 rounded-2xl bg-warmgray/60 dark:bg-slate-800/70 hover:bg-rose-50/60 dark:hover:bg-slate-800 active:scale-[0.99] cursor-pointer select-none transition${popCls}">
               <span aria-hidden="true" class="mt-0.5 w-[18px] h-[18px] rounded-md border flex items-center justify-center shrink-0 transition ${
                 checked
                   ? 'bg-rose-500 border-rose-500 text-white'
@@ -212,4 +220,5 @@ export function renderDevelopmentTab() {
       </p>
     </div>
   `;
+  justCheckedMilestoneKey = '';
 }

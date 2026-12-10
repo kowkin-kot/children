@@ -10,7 +10,8 @@ import {
   toDatetimeLocalValue,
   parseIsoToLocalDayBounds,
   openModal,
-  showToast
+  showToast,
+  triggerHaptic
 } from '../utils.js';
 import { saveAppState } from '../firebase.js';
 
@@ -529,6 +530,7 @@ export function savePumpingSession(e) {
     renderMilkBankSummary();
   }
   renderMilkBankModal();
+  triggerHaptic('success');
 
   showToast(batchId
     ? `Сохранено: ${totalMl} мл → ${MILK_STORAGE_META[storage].label}`
@@ -569,6 +571,7 @@ export function useMilkBatchForFeeding(batchId) {
   if (store.activeTab === 'journal') {
     hooks.switchTab('journal');
   }
+  triggerHaptic('success');
   showToast(`Порция ${ml} мл отмечена как кормление из бутылочки`);
 }
 
@@ -585,6 +588,7 @@ export function markMilkBatchUsed(batchId) {
   saveAppState();
   renderMilkBankSummary();
   renderMilkBankModal();
+  triggerHaptic('success');
   showToast('Порция перемещена в использованные');
 }
 
@@ -622,6 +626,7 @@ export function restoreMilkBatch(batchId) {
   saveAppState();
   renderMilkBankSummary();
   renderMilkBankModal();
+  triggerHaptic('success');
   showToast('Порция возвращена в банк молока');
 }
 
@@ -631,6 +636,7 @@ export function deleteMilkBatch(batchId) {
   saveAppState();
   renderMilkBankSummary();
   renderMilkBankModal();
+  triggerHaptic('warning');
   showToast('Порция удалена из банка молока');
 }
 

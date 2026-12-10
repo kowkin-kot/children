@@ -13,7 +13,8 @@ import {
   formatClockHHMM,
   openModal,
   closeModal,
-  showToast
+  showToast,
+  triggerHaptic
 } from '../utils.js';
 import { saveAppState } from '../firebase.js';
 
@@ -500,11 +501,15 @@ export function toggleTimer(kind) {
     renderJournalTab();
     hooks.renderHereAndNowWidget();
     hooks.evaluateSmartNotifications();
+    if (kind === 'sleep' && typeof hooks.renderQuietNapCalculator === 'function') {
+      hooks.renderQuietNapCalculator();
+    }
     if (kind === 'sleep' && autoAwake) {
       showToast(`Таймер сна запущен • Добавлено бодрствование ${formatClockHHMM(autoAwake.startTime)}–${formatClockHHMM(autoAwake.endTime)}`);
     } else {
       showToast(kind === 'feeding' ? 'Таймер кормления запущен' : kind === 'sleep' ? 'Таймер сна запущен' : 'Таймер прогулки запущен');
     }
+    triggerHaptic('medium');
   } else {
     const startTs = timer.startTime || now;
     const durationMin = Math.max(1, Math.round((now - startTs) / 60000));
@@ -587,6 +592,10 @@ export function toggleTimer(kind) {
     hooks.renderHereAndNowWidget();
     hooks.evaluateSmartNotifications();
     hooks.renderNightMode();
+    if (kind === 'sleep' && typeof hooks.renderQuietNapCalculator === 'function') {
+      hooks.renderQuietNapCalculator();
+    }
+    triggerHaptic('success');
     showToast(autoAwake
       ? `Сон сохранён • Добавлено бодрствование ${formatClockHHMM(autoAwake.startTime)}–${formatClockHHMM(autoAwake.endTime)}`
       : 'Запись сохранена в журнал');
@@ -611,6 +620,7 @@ export function addQuickCareLog(type, title) {
   hooks.renderHereAndNowWidget();
   hooks.evaluateSmartNotifications();
   hooks.renderNightMode();
+  triggerHaptic('success');
   showToast(`Отмечено: ${title}`);
 }
 
@@ -974,6 +984,7 @@ export function saveManualLog(e) {
     hooks.renderHereAndNowWidget();
     hooks.evaluateSmartNotifications();
     const timerLabels = { feeding: 'кормления', sleep: 'сна', walk: 'прогулки' };
+    triggerHaptic('medium');
     showToast(autoAwakeLive
       ? `Таймер сна запущен с ${formatClockHHMM(startTime)} • Добавлено бодрствование ${formatClockHHMM(autoAwakeLive.startTime)}–${formatClockHHMM(autoAwakeLive.endTime)}`
       : `Таймер ${timerLabels[timerKey] || ''} запущен с ${formatClockHHMM(startTime)}`);
@@ -1114,6 +1125,7 @@ export function saveManualLog(e) {
   renderJournalTab();
   hooks.renderHereAndNowWidget();
   hooks.evaluateSmartNotifications();
+  triggerHaptic('success');
   if (editId) {
     showToast('Запись обновлена');
   } else if (autoAwakeAdded) {
@@ -1196,6 +1208,7 @@ export function confirmDeleteJournalLog() {
   renderJournalTab();
   hooks.renderHereAndNowWidget();
   hooks.evaluateSmartNotifications();
+  triggerHaptic('warning');
   showToast('Запись удалена');
 }
 

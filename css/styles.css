@@ -16,7 +16,7 @@ body {
 @keyframes fadeIn {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -24,8 +24,169 @@ body {
   }
 }
 
+@keyframes tabEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes backdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dialogScaleIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes checkPop {
+  0% {
+    transform: scale(0.84);
+  }
+  55% {
+    transform: scale(1.14);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes navIconPop {
+  0% {
+    transform: scale(0.9);
+  }
+  60% {
+    transform: scale(1.1) translateY(-1px);
+  }
+  100% {
+    transform: scale(1) translateY(0);
+  }
+}
+
 .animate-fade-in {
-  animation: fadeIn 0.22s ease-out forwards;
+  animation: fadeIn 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.tab-enter-anim {
+  animation: tabEnter 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Плавное появление всех модальных окон и нижних шторок */
+[id^="modal-"].flex {
+  animation: backdropFadeIn 0.2s ease-out both;
+}
+
+[id^="modal-"].flex > div {
+  animation: sheetSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+@media (min-width: 640px) {
+  [id^="modal-"].flex > div {
+    animation: dialogScaleIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+/* Мягкий вход ночного режима без резкой вспышки */
+#night-mode-overlay.flex {
+  animation: backdropFadeIn 0.26s ease-out both;
+}
+
+/* Изящная тактильная реакция кнопок и карточек при нажатии */
+button,
+[role="button"],
+[role="checkbox"],
+.desktop-nav-btn,
+.mobile-nav-btn {
+  transition-property: transform, background-color, border-color, color, opacity, box-shadow;
+  transition-duration: 180ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+button:not(:disabled):active,
+[role="button"]:active,
+.desktop-nav-btn:active,
+.mobile-nav-btn:active {
+  transform: scale(0.965);
+}
+
+[role="checkbox"]:active {
+  transform: scale(0.985);
+}
+
+/* Лёгкий отскок только у свежеотмеченной галочки и иконки активной вкладки */
+.check-pop-anim > span:first-child {
+  animation: checkPop 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.mobile-nav-btn.bg-rose-50 svg,
+.mobile-nav-btn.dark\:bg-rose-950\/60 svg {
+  animation: navIconPop 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* Лёгкий подъём интерактивных карточек на устройствах с мышью */
+@media (hover: hover) {
+  .hover-lift {
+    transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 200ms ease;
+  }
+  .hover-lift:hover {
+    transform: translateY(-1px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html,
+  body {
+    scroll-behavior: auto;
+  }
+  .animate-fade-in,
+  .tab-enter-anim,
+  [id^="modal-"].flex,
+  [id^="modal-"].flex > div,
+  #night-mode-overlay.flex,
+  .check-pop-anim > span:first-child,
+  .mobile-nav-btn svg {
+    animation: none !important;
+  }
+  button,
+  [role="button"],
+  [role="checkbox"],
+  .desktop-nav-btn,
+  .mobile-nav-btn {
+    transition-duration: 0.01ms !important;
+  }
+  button:not(:disabled):active,
+  [role="button"]:active,
+  [role="checkbox"]:active {
+    transform: none !important;
+  }
 }
 
 input,

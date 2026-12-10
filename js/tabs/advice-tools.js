@@ -15,7 +15,8 @@ import {
   formatDateRu,
   formatClockHHMM,
   formatMinutesHuman,
-  showToast
+  showToast,
+  triggerHaptic
 } from '../utils.js';
 
 let selectedSafetyStageId = null;
@@ -25,6 +26,8 @@ let weatherMode = 'stroller';
 let weatherWindy = false;
 let showSizeGuideTable = false;
 let activePackingListId = 'walk';
+let justCheckedSafetyId = '';
+let justCheckedPackingKey = '';
 
 // ==================== 1. АУДИТ БЕЗОПАСНОСТИ ДОМА ====================
 
@@ -55,16 +58,21 @@ export function toggleHomeSafetyItem(itemId) {
   } else {
     delete appState.homeSafetyChecked[itemId];
   }
-  appState.homeSafetyUpdatedAt[itemId] = Date.now();
+  const prevTs = Number(appState.homeSafetyUpdatedAt[itemId]) || 0;
+  appState.homeSafetyUpdatedAt[itemId] = Math.max(Date.now(), prevTs + 1);
+  justCheckedSafetyId = nextVal ? itemId : '';
   saveAppState();
   renderHomeSafetyAudit();
 
   if (nextVal) {
     const stage = HOME_SAFETY_STAGES.find(s => s.items.some(it => it.id === itemId));
     if (stage && stage.items.every(it => appState.homeSafetyChecked[it.id])) {
+      triggerHaptic('success');
       showToast(`Все пункты этапа «${stage.label}» проверены!`);
+      return;
     }
   }
+  triggerHaptic('soft');
 }
 
 export function renderHomeSafetyAudit() {
@@ -141,13 +149,14 @@ export function renderHomeSafetyAudit() {
     <div class="space-y-2.5">
       ${stage.items.map(item => {
         const checked = Boolean(checkedMap[item.id]);
+        const popCls = checked && justCheckedSafetyId === item.id ? ' check-pop-anim' : '';
         return `
           <div class="rounded-2xl border transition ${
             checked
               ? 'bg-emerald-50/45 dark:bg-emerald-950/20 border-emerald-200/80 dark:border-emerald-800/60'
               : 'bg-white dark:bg-slate-900 border-stone-200/70 dark:border-slate-800'
           }">
-            <button type="button" role="checkbox" aria-checked="${checked ? 'true' : 'false'}" onclick="toggleHomeSafetyItem('${escapeHtml(item.id)}')" class="w-full text-left p-4 flex items-start gap-3.5 cursor-pointer select-none min-h-[54px]">
+            <button type="button" role="checkbox" aria-checked="${checked ? 'true' : 'false'}" onclick="toggleHomeSafetyItem('${escapeHtml(item.id)}')" class="w-full text-left p-4 flex items-start gap-3.5 cursor-pointer select-none min-h-[54px]${popCls}">
               <span aria-hidden="true" class="mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition ${
                 checked
                   ? 'bg-emerald-500 border-emerald-500 text-white'
@@ -166,6 +175,7 @@ export function renderHomeSafetyAudit() {
       }).join('')}
     </div>
   `;
+  justCheckedSafetyId = '';
 }
 
 // ==================== 2. АНАЛИТИКА СНА: ЧТО ВЛИЯЕТ НА НОЧНОЙ СОН ====================
@@ -794,8 +804,11 @@ export function togglePackingItem(listId, itemId) {
   } else {
     delete appState.packingChecked[key];
   }
-  appState.packingUpdatedAt[key] = Date.now();
+  const prevTs = Number(appState.packingUpdatedAt[key]) || 0;
+  appState.packingUpdatedAt[key] = Math.max(Date.now(), prevTs + 1);
+  justCheckedPackingKey = nextVal ? key : '';
   saveAppState();
+  triggerHaptic('soft');
   renderPackingLists();
 }
 
@@ -937,10 +950,12 @@ export function renderPackingLists() {
     <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-4 sm:p-5 space-y-3 shadow-2xs">
       <div class="divide-y divide-stone-100 dark:divide-slate-800">
         ${combinedItems.map(item => {
-          const checked = Boolean(checkedMap[`${tpl.id}__${item.id}`]);
+          const packKey = `${tpl.id}__${item.id}`;
+          const checked = Boolean(checkedMap[packKey]);
+          const popCls = checked && justCheckedPackingKey === packKey ? ' check-pop-anim' : '';
           return `
             <div class="flex items-center justify-between gap-2 py-2">
-              <button type="button" role="checkbox" aria-checked="${checked ? 'true' : 'false'}" onclick="togglePackingItem('${tpl.id}', '${escapeHtml(item.id)}')" class="flex-1 min-w-0 text-left py-1.5 flex items-start gap-3 cursor-pointer select-none min-h-[40px]">
+              <button type="button" role="checkbox" aria-checked="${checked ? 'true' : 'false'}" onclick="togglePackingItem('${tpl.id}', '${escapeHtml(item.id)}')" class="flex-1 min-w-0 text-left py-1.5 flex items-start gap-3 cursor-pointer select-none min-h-[40px]${popCls}">
                 <span aria-hidden="true" class="mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition ${
                   checked
                     ? 'bg-emerald-500 border-emerald-500 text-white'
@@ -968,4 +983,5 @@ export function renderPackingLists() {
       </form>
     </div>
   `;
+  justCheckedPackingKey = '';
 }

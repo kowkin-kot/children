@@ -51,6 +51,9 @@ let activeInitPromise = null;
 let localMutationSeq = 0;
 let activeSavePromise = null;
 let queuedSaveNeeded = false;
+let cloudSaveDebounceTimer = null;
+let debouncedSavePromise = null;
+let debouncedSaveResolvers = [];
 let lastCloudRefreshAt = 0;
 
 // Динамическая загрузка официального Firebase Modular SDK из CDN (работает и на GitHub Pages без сборщика, и в Vite, и не блокирует офлайн-запуск)
@@ -183,54 +186,41 @@ function hasLocalAdditionsOverCloud(mergedState, cloudState) {
     if (mTs > cTs) return true;
   }
 
-  for (const cat of ['journal', 'diary', 'growth', 'milkBank']) {
+  for (const cat of ['journal', 'diary', 'growth', 'milkBank', 'visits', 'packing']) {
     const mDel = mergedState.deletedIds?.[cat] || {};
     const cDel = cloudNorm.deletedIds?.[cat] || {};
     for (const [id, ts] of Object.entries(mDel)) {
       if ((Number(ts) || 0) > (Number(cDel[id]) || 0)) return true;
     }
   }
+
+  for (const [tsField] of [
+    ['milestoneUpdatedAt'],
+    ['dailyExercisesUpdatedAt'],
+    ['homeSafetyUpdatedAt'],
+    ['packingUpdatedAt']
+  ]) {
+    const mMap = mergedState[tsField] || {};
+    const cMap = cloudNorm[tsField] || {};
+    for (const [k, ts] of Object.entries(mMap)) {
+      if ((Number(ts) || 0) > (Number(cMap[k]) || 0)) return true;
+    }
+  }
+  if ((Number(mergedState.notifications?.updatedAt) || 0) > (Number(cloudNorm.notifications?.updatedAt) || 0)) {
+    return true;
+  }
   return false;
 }
 
-export async function saveAppState() {
-  if (!store.currentAccountLogin) return;
-  if (typeof hooks.syncAchievementsBeforeSave === 'function') {
-    try {
-      hooks.syncAchievementsBeforeSave();
-    } catch (_) {}
+function flushDebouncedResolvers() {
+  const list = debouncedSaveResolvers.splice(0, debouncedSaveResolvers.length);
+  debouncedSavePromise = null;
+  for (const resolve of list) {
+    try { resolve(); } catch (_) {}
   }
-  const targetLogin = store.currentAccountLogin;
-  localMutationSeq += 1;
+}
 
-  const localExisting = readLocalAccounts()[targetLogin];
-  const resolvedCreatedAt = store.currentAccountCreatedAt
-    || localExisting?.createdAt
-    || store.appState?.accountCreatedAt
-    || null;
-  if (resolvedCreatedAt && !store.currentAccountCreatedAt) {
-    store.currentAccountCreatedAt = resolvedCreatedAt;
-  }
-
-  store.pendingSyncState = true;
-  writeLocalAccount(targetLogin, store.currentAccountPassHash, store.appState, {
-    createdAt: resolvedCreatedAt || undefined,
-    pendingSync: true
-  });
-  store.inMemoryAccountsCache.set(targetLogin, {
-    login: targetLogin,
-    passHash: store.currentAccountPassHash,
-    state: store.appState,
-    createdAt: resolvedCreatedAt || Date.now(),
-    updatedAt: Date.now(),
-    pendingSync: true
-  });
-  hooks.updateNetworkStatusUI();
-
-  if (!navigator.onLine) {
-    return;
-  }
-
+async function runCloudSavePipeline(targetLogin, resolvedCreatedAt) {
   queuedSaveNeeded = true;
   if (activeSavePromise) {
     return activeSavePromise;
@@ -279,7 +269,8 @@ export async function saveAppState() {
             // Никогда не затираем существующий passHash пустой строкой
             if (passHashSnapshot) payload.passHash = passHashSnapshot;
 
-            transaction.set(accRef, payload, { merge: true });
+            const nextDoc = { ...(cloudData || {}), ...payload };
+            transaction.set(accRef, nextDoc);
             return payload.state;
           });
         } else {
@@ -300,14 +291,15 @@ export async function saveAppState() {
           if (effectiveCreatedAt) payload.createdAt = effectiveCreatedAt;
           if (passHashSnapshot) payload.passHash = passHashSnapshot;
 
-          await fbFirestoreSdk.setDoc(accRef, payload, { merge: true });
+          const nextDoc = { ...(cloudData || {}), ...payload };
+          await fbFirestoreSdk.setDoc(accRef, nextDoc);
           committedState = payload.state;
         }
 
         if (store.currentAccountLogin !== targetLogin) break;
 
         if (localMutationSeq === seqAtStart) {
-          const prevJson = JSON.stringify(store.appState);
+          const localNormJson = JSON.stringify(mergeStateWithDefaults(localSnapshot));
           const nextState = mergeStateWithDefaults(committedState);
           const nextJson = JSON.stringify(nextState);
 
@@ -325,7 +317,7 @@ export async function saveAppState() {
             pendingSync: false
           });
 
-          if (prevJson !== nextJson) {
+          if (localNormJson !== nextJson) {
             store.isRemoteSyncApplying = true;
             store.appState = nextState;
             hooks.renderAll();
@@ -358,9 +350,78 @@ export async function saveAppState() {
   return activeSavePromise;
 }
 
+export async function saveAppState(options = {}) {
+  if (!store.currentAccountLogin) return;
+  if (typeof hooks.syncAchievementsBeforeSave === 'function') {
+    try {
+      hooks.syncAchievementsBeforeSave();
+    } catch (_) {}
+  }
+  const targetLogin = store.currentAccountLogin;
+  localMutationSeq += 1;
+
+  const localExisting = readLocalAccounts()[targetLogin];
+  const resolvedCreatedAt = store.currentAccountCreatedAt
+    || localExisting?.createdAt
+    || store.appState?.accountCreatedAt
+    || null;
+  if (resolvedCreatedAt && !store.currentAccountCreatedAt) {
+    store.currentAccountCreatedAt = resolvedCreatedAt;
+  }
+
+  store.pendingSyncState = true;
+  writeLocalAccount(targetLogin, store.currentAccountPassHash, store.appState, {
+    createdAt: resolvedCreatedAt || undefined,
+    pendingSync: true
+  });
+  store.inMemoryAccountsCache.set(targetLogin, {
+    login: targetLogin,
+    passHash: store.currentAccountPassHash,
+    state: store.appState,
+    createdAt: resolvedCreatedAt || Date.now(),
+    updatedAt: Date.now(),
+    pendingSync: true
+  });
+  hooks.updateNetworkStatusUI();
+
+  if (!navigator.onLine) {
+    if (cloudSaveDebounceTimer) {
+      clearTimeout(cloudSaveDebounceTimer);
+      cloudSaveDebounceTimer = null;
+    }
+    flushDebouncedResolvers();
+    return;
+  }
+
+  if (options?.immediate) {
+    if (cloudSaveDebounceTimer) {
+      clearTimeout(cloudSaveDebounceTimer);
+      cloudSaveDebounceTimer = null;
+    }
+    await runCloudSavePipeline(targetLogin, resolvedCreatedAt);
+    flushDebouncedResolvers();
+    return;
+  }
+
+  if (!debouncedSavePromise) {
+    debouncedSavePromise = new Promise((resolve) => {
+      debouncedSaveResolvers.push(resolve);
+    });
+  }
+  if (cloudSaveDebounceTimer) {
+    clearTimeout(cloudSaveDebounceTimer);
+  }
+  cloudSaveDebounceTimer = setTimeout(() => {
+    cloudSaveDebounceTimer = null;
+    runCloudSavePipeline(targetLogin, resolvedCreatedAt).finally(flushDebouncedResolvers);
+  }, 220);
+
+  return debouncedSavePromise;
+}
+
 export async function flushPendingSync() {
   if (!store.pendingSyncState || !store.currentAccountLogin || !navigator.onLine) return;
-  await saveAppState();
+  await saveAppState({ immediate: true });
 }
 
 function combineCloudAccountDocs(primaryData, legacyData) {
@@ -421,6 +482,7 @@ export function subscribeAccountRealtime(login) {
     unsubAccountSnapshot = fbFirestoreSdk.onSnapshot(accRef, (snap) => {
       if (!snap.exists()) return;
       if (snap.metadata?.hasPendingWrites) return;
+      if (activeSavePromise || queuedSaveNeeded || cloudSaveDebounceTimer || store.pendingSyncState) return;
       if (store.currentAccountLogin !== login) return;
       const data = snap.data();
       if (data && data.passHash) {
@@ -513,11 +575,11 @@ export async function syncSavedSessionFromCloud(savedLogin, options = {}) {
         store.isRemoteSyncApplying = false;
 
         if (shouldPushToCloud) {
-          await saveAppState();
+          await saveAppState({ immediate: true });
         }
       }
     } else if (store.pendingSyncState) {
-      await saveAppState();
+      await saveAppState({ immediate: true });
     }
 
     if (!skipResubscribe) {

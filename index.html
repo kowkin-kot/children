@@ -638,7 +638,7 @@
           </div>
         </div>
 
-        <div id="who-chart-wrapper" class="w-full overflow-x-auto"></div>
+        <div id="who-chart-wrapper" class="w-full space-y-2.5"></div>
 
         <form onsubmit="addGrowthRecord(event)" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-stone-100 dark:border-slate-800">
           <div class="col-span-2 sm:col-span-1 min-w-0">
@@ -684,6 +684,9 @@
         </button>
         <button type="button" data-advice-subtab="sleep_insights" onclick="setAdviceSubtab('sleep_insights')" class="advice-subtab-btn min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-warmgray dark:hover:bg-slate-800 transition shrink-0 whitespace-nowrap cursor-pointer">
           Аналитика сна
+        </button>
+        <button type="button" data-advice-subtab="quiet_nap" onclick="setAdviceSubtab('quiet_nap')" class="advice-subtab-btn min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-warmgray dark:hover:bg-slate-800 transition shrink-0 whitespace-nowrap cursor-pointer">
+          Окно тихого часа
         </button>
         <button type="button" data-advice-subtab="wardrobe" onclick="setAdviceSubtab('wardrobe')" class="advice-subtab-btn min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-warmgray dark:hover:bg-slate-800 transition shrink-0 whitespace-nowrap cursor-pointer">
           Одежда и погода
@@ -734,6 +737,10 @@
 
       <div id="advice-subtab-sleep_insights" class="hidden space-y-4">
         <div id="advice-sleep-insights-container" class="space-y-4"></div>
+      </div>
+
+      <div id="advice-subtab-quiet_nap" class="hidden space-y-4">
+        <div id="advice-quiet-nap-container" class="space-y-4"></div>
       </div>
 
       <div id="advice-subtab-wardrobe" class="hidden space-y-4">
@@ -864,6 +871,15 @@
             <div class="text-[11px] text-slate-500 dark:text-slate-400">Скроет кнопки выбора груди — останется только кормление продуктами, смесями и напитками (прежние записи сохранятся)</div>
           </div>
           <input type="checkbox" id="profile-breastfeeding-ended-checkbox" class="w-4 h-4 accent-rose-500 shrink-0" />
+        </label>
+
+        <label class="flex items-center justify-between gap-3 p-3 rounded-2xl bg-warmgray/70 dark:bg-slate-800/70 border border-stone-200/70 dark:border-slate-700 cursor-pointer">
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-slate-800 dark:text-slate-100">Виброотклик при нажатиях</div>
+            <div class="text-[11px] text-slate-500 dark:text-slate-400">Лёгкая тактильная вибрация на кнопках, таймерах и сохранениях (на поддерживаемых устройствах)</div>
+            <div id="profile-haptics-hint" class="hidden text-[11px] text-amber-600 dark:text-amber-400 mt-1"></div>
+          </div>
+          <input type="checkbox" id="profile-haptics-checkbox" onchange="previewHapticsSetting(this.checked)" class="w-4 h-4 accent-rose-500 shrink-0" />
         </label>
 
         <div class="rounded-2xl bg-warmgray/70 dark:bg-slate-800/70 border border-stone-200/70 dark:border-slate-700 p-3.5 space-y-2.5">
@@ -1897,7 +1913,7 @@
   </button>
 
   <!-- Всплывающее уведомление (Toast) -->
-  <div id="toast-box" class="fixed bottom-28 lg:bottom-6 left-1/2 -translate-x-1/2 z-[80] pointer-events-none opacity-0 transition-opacity duration-200">
+  <div id="toast-box" class="fixed bottom-28 lg:bottom-6 left-1/2 -translate-x-1/2 z-[80] pointer-events-none opacity-0 translate-y-3 scale-95 transition-all duration-200 ease-out">
     <div id="toast-text" class="px-4 py-2.5 rounded-2xl bg-slate-900/95 dark:bg-slate-100/95 text-white dark:text-slate-900 text-xs font-semibold shadow-lg text-center max-w-[90vw]"></div>
   </div>
 

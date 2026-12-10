@@ -1,7 +1,7 @@
 // Ночной режим «для одной руки» — ультра-тёмный тёплый интерфейс с крупными кнопками кормления и сна
 
 import { store, computeHereAndNowMetrics, getCurrentCaregiverName } from './state.js';
-import { escapeHtml, formatMinutesHuman, formatClockHHMM, lockScrollForOverlay, unlockScrollForOverlay } from './utils.js';
+import { escapeHtml, formatMinutesHuman, formatClockHHMM, lockScrollForOverlay, unlockScrollForOverlay, triggerHaptic } from './utils.js';
 import {
   setFeedingSubtype,
   setFeedingFirstBreast,
@@ -59,6 +59,7 @@ export function openNightMode() {
   lockScrollForOverlay('night-mode-overlay');
   const metaTheme = document.getElementById('meta-theme-color');
   if (metaTheme) metaTheme.setAttribute('content', '#070302');
+  triggerHaptic('medium');
   renderNightMode();
 }
 

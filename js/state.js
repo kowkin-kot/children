@@ -10,6 +10,7 @@ export function createDefaultState(babyName = '', babyDob = '') {
     babyGender: 'girl',
     themeMode: 'auto',
     autoNightAfter23: false,
+    hapticsEnabled: true,
     profileUpdatedAt: 0,
     uiUpdatedAt: 0,
     selectedWeek: 1,
@@ -73,6 +74,7 @@ export function createDefaultState(babyName = '', babyDob = '') {
       diaper: true,
       doctors: true,
       sound: true,
+      updatedAt: 0,
       snoozedUntil: {},
       history: []
     }
@@ -435,6 +437,7 @@ export function mergeStateWithDefaults(rawState) {
     babyDob: resolvedBabyDob,
     babyGender: resolvedGender,
     autoNightAfter23: Boolean(rawState.autoNightAfter23),
+    hapticsEnabled: rawState.hapticsEnabled !== false,
     profileUpdatedAt: Number(rawState.profileUpdatedAt) || 0,
     uiUpdatedAt: Number(rawState.uiUpdatedAt) || 0,
     timers: {
@@ -446,6 +449,7 @@ export function mergeStateWithDefaults(rawState) {
     notifications: {
       ...base.notifications,
       ...(rawState.notifications || {}),
+      updatedAt: Number(rawState.notifications?.updatedAt) || 0,
       snoozedUntil: { ...(rawState.notifications?.snoozedUntil || {}) },
       history: Array.isArray(rawState.notifications?.history) ? rawState.notifications.history : []
     },
@@ -723,6 +727,8 @@ export function mergeAccountStates(statesList) {
   const familyInvitesMap = new Map();
   const notifHistoryMap = new Map();
   const mergedSnoozedUntil = {};
+  let notifWinner = latestNorm.notifications || {};
+  let bestNotifTs = Number(notifWinner.updatedAt) || -1;
   const mergedAchievementsUnlocked = {};
   let mergedAchievementsInitialized = false;
   const mergedDeletedIds = {
@@ -825,7 +831,7 @@ export function mergeAccountStates(statesList) {
       const curMts = Number(norm.milestoneUpdatedAt?.[k]) || 0;
       const prevMts = Number(milestoneUpdatedAt[k]) || 0;
       const val = Boolean(norm.completedMilestones?.[k]);
-      if (curMts > prevMts) {
+      if (curMts > 0 && curMts >= prevMts) {
         milestoneUpdatedAt[k] = curMts;
         if (val) milestones[k] = true;
         else delete milestones[k];
@@ -841,7 +847,7 @@ export function mergeAccountStates(statesList) {
       const curTs = Number(norm.dailyExercisesUpdatedAt?.[k]) || 0;
       const prevTs = Number(dailyExercisesUpdatedAt[k]) || 0;
       const val = Boolean(norm.dailyExercises?.[k]);
-      if (curTs > prevTs) {
+      if (curTs > 0 && curTs >= prevTs) {
         dailyExercisesUpdatedAt[k] = curTs;
         if (val) dailyExercises[k] = true;
         else delete dailyExercises[k];
@@ -857,7 +863,7 @@ export function mergeAccountStates(statesList) {
       const curTs = Number(norm.homeSafetyUpdatedAt?.[k]) || 0;
       const prevTs = Number(homeSafetyUpdatedAt[k]) || 0;
       const val = Boolean(norm.homeSafetyChecked?.[k]);
-      if (curTs > prevTs) {
+      if (curTs > 0 && curTs >= prevTs) {
         homeSafetyUpdatedAt[k] = curTs;
         if (val) homeSafetyChecked[k] = true;
         else delete homeSafetyChecked[k];
@@ -873,7 +879,7 @@ export function mergeAccountStates(statesList) {
       const curTs = Number(norm.packingUpdatedAt?.[k]) || 0;
       const prevTs = Number(packingUpdatedAt[k]) || 0;
       const val = Boolean(norm.packingChecked?.[k]);
-      if (curTs > prevTs) {
+      if (curTs > 0 && curTs >= prevTs) {
         packingUpdatedAt[k] = curTs;
         if (val) packingChecked[k] = true;
         else delete packingChecked[k];
@@ -1009,6 +1015,11 @@ export function mergeAccountStates(statesList) {
         });
       }
     }
+    const nTs = Number(norm.notifications?.updatedAt) || 0;
+    if (nTs >= bestNotifTs) {
+      bestNotifTs = nTs;
+      notifWinner = norm.notifications || {};
+    }
     for (const [sk, sv] of Object.entries(norm.notifications?.snoozedUntil || {})) {
       const ts = Number(sv) || 0;
       if (ts > (mergedSnoozedUntil[sk] || 0)) {
@@ -1134,6 +1145,7 @@ export function mergeAccountStates(statesList) {
     babyDob: (bestProfileTs > 0 ? profileWinner.babyDob : '') || explicitBabyDob || latestNorm.babyDob || getTodayIso(),
     babyGender: (bestProfileTs > 0 ? profileWinner.babyGender : '') || explicitGender || latestNorm.babyGender || 'girl',
     autoNightAfter23: bestProfileTs > 0 ? Boolean(profileWinner.autoNightAfter23) : Boolean(latestNorm.autoNightAfter23),
+    hapticsEnabled: bestProfileTs > 0 ? (profileWinner.hapticsEnabled !== false) : (latestNorm.hapticsEnabled !== false),
     milkFeedingEnded: bestProfileTs > 0 ? Boolean(profileWinner.milkFeedingEnded) : Boolean(latestNorm.milkFeedingEnded),
     breastfeedingEnded: bestProfileTs > 0 ? Boolean(profileWinner.breastfeedingEnded) : Boolean(latestNorm.breastfeedingEnded),
     breastfeedingWeanPromptDismissed: bestProfileTs > 0 ? Boolean(profileWinner.breastfeedingWeanPromptDismissed) : Boolean(latestNorm.breastfeedingWeanPromptDismissed),
@@ -1176,7 +1188,8 @@ export function mergeAccountStates(statesList) {
     achievementsInitialized: mergedAchievementsInitialized,
     achievementsUnlocked: mergedAchievementsUnlocked,
     notifications: {
-      ...(latestNorm.notifications || {}),
+      ...notifWinner,
+      updatedAt: Math.max(0, bestNotifTs),
       snoozedUntil: mergedSnoozedUntil,
       history: Array.from(notifHistoryMap.values()).sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 30)
     }

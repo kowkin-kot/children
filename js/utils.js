@@ -330,11 +330,114 @@ export function showToast(msg) {
   const txt = document.getElementById('toast-text');
   if (!box || !txt) return;
   txt.textContent = msg;
-  box.classList.remove('opacity-0');
-  box.classList.add('opacity-100');
+  box.classList.remove('opacity-0', 'translate-y-3', 'scale-95');
+  box.classList.add('opacity-100', 'translate-y-0', 'scale-100');
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
-    box.classList.remove('opacity-100');
-    box.classList.add('opacity-0');
+    box.classList.remove('opacity-100', 'translate-y-0', 'scale-100');
+    box.classList.add('opacity-0', 'translate-y-3', 'scale-95');
   }, 2800);
 }
+
+const HAPTIC_STORAGE_KEY = 'malysh_plus_haptics_v1';
+
+const HAPTIC_PATTERNS = {
+  soft: 20,
+  tap: 26,
+  medium: 42,
+  success: [32, 45, 55],
+  warning: [50, 50, 75]
+};
+
+let hapticsEnabledCached = null;
+let explicitHapticInClick = false;
+let globalHapticsInitialized = false;
+
+function readStoredHapticsPref() {
+  if (typeof localStorage === 'undefined') return true;
+  try {
+    const raw = localStorage.getItem(HAPTIC_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    return true;
+  } catch (_) {
+    return true;
+  }
+}
+
+export function isHapticsEnabled() {
+  if (hapticsEnabledCached === null) {
+    hapticsEnabledCached = readStoredHapticsPref();
+  }
+  return hapticsEnabledCached;
+}
+
+export function setHapticsEnabled(enabled) {
+  hapticsEnabledCached = enabled !== false;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(HAPTIC_STORAGE_KEY, hapticsEnabledCached ? '1' : '0');
+    } catch (_) {
+      // игнорируем ошибку квоты хранилища
+    }
+  }
+}
+
+export function getHapticsSupportStatus() {
+  const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
+  const isIos = /iPad|iPhone|iPod/i.test(ua) || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints) > 1);
+  const supported = typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+  let inIframe = false;
+  try {
+    inIframe = typeof window !== 'undefined' && window.self !== window.top;
+  } catch (_) {
+    inIframe = true;
+  }
+  return { supported, isIos, inIframe };
+}
+
+export function triggerHaptic(kind = 'tap', options = {}) {
+  if (kind === 'tap' && explicitHapticInClick) {
+    return false;
+  }
+  explicitHapticInClick = true;
+  if (typeof setTimeout === 'function') {
+    setTimeout(() => {
+      explicitHapticInClick = false;
+    }, 0);
+  } else {
+    explicitHapticInClick = false;
+  }
+  if (!options?.force && !isHapticsEnabled()) return false;
+  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return false;
+  const pattern = HAPTIC_PATTERNS[kind] || HAPTIC_PATTERNS.tap;
+  try {
+    return Boolean(navigator.vibrate(pattern));
+  } catch (_) {
+    return false;
+  }
+}
+
+export function replayAnimationClass(el, className = 'tab-enter-anim') {
+  if (!el || !el.classList) return;
+  el.classList.remove(className);
+  void el.offsetWidth;
+  el.classList.add(className);
+}
+
+export function initGlobalHapticFeedback() {
+  if (globalHapticsInitialized || typeof document === 'undefined') return;
+  globalHapticsInitialized = true;
+  document.addEventListener('click', (event) => {
+    if (explicitHapticInClick) return;
+    const rawTarget = event?.target;
+    if (!rawTarget || typeof rawTarget.closest !== 'function') return;
+    const interactive = rawTarget.closest('button, [role="button"], [role="checkbox"], summary, input[type="checkbox"], label, a[href], [onclick]');
+    if (!interactive) return;
+    // Не вибрируем по фону модальных окон
+    if (interactive.id && (interactive.id.startsWith('modal-') || interactive.id === 'night-mode-overlay')) return;
+    if (interactive.disabled || interactive.getAttribute?.('aria-disabled') === 'true') return;
+    triggerHaptic('tap');
+  }, true);
+}
+
+

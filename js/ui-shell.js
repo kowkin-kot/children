@@ -19,7 +19,10 @@ import {
   syncRuDateDisplays,
   openModal,
   closeModal,
-  showToast
+  showToast,
+  setHapticsEnabled,
+  triggerHaptic,
+  getHapticsSupportStatus
 } from './utils.js';
 import {
   getInviteTtlOption,
@@ -854,7 +857,13 @@ export function openNotificationsModal() {
 }
 
 export function toggleNotifSetting(key, checked) {
+  if (!store.appState.notifications || typeof store.appState.notifications !== 'object') {
+    store.appState.notifications = {};
+  }
   store.appState.notifications[key] = Boolean(checked);
+  const prevTs = Number(store.appState.notifications.updatedAt) || 0;
+  store.appState.notifications.updatedAt = Math.max(Date.now(), prevTs + 1);
+  triggerHaptic('soft');
   saveAppState();
   evaluateSmartNotifications();
 }
@@ -1193,6 +1202,10 @@ export function openProfileModal() {
   const bfEndedChk = document.getElementById('profile-breastfeeding-ended-checkbox');
   if (bfEndedChk) bfEndedChk.checked = Boolean(store.appState.breastfeedingEnded);
 
+  const hapticsChk = document.getElementById('profile-haptics-checkbox');
+  if (hapticsChk) hapticsChk.checked = store.appState.hapticsEnabled !== false;
+  updateProfileHapticsHint(false);
+
   const currentRole = getCurrentCaregiverName();
   const roleInp = document.getElementById('profile-caregiver-input');
   if (roleInp) roleInp.value = currentRole;
@@ -1208,6 +1221,32 @@ export function openProfileModal() {
   updateNetworkStatusUI();
   syncRuDateDisplays();
   openModal('modal-profile');
+}
+
+function updateProfileHapticsHint(justBlockedInFrame = false) {
+  const hintEl = document.getElementById('profile-haptics-hint');
+  if (!hintEl) return;
+  const status = getHapticsSupportStatus();
+  if (!status.supported) {
+    hintEl.textContent = status.isIos
+      ? 'На iPhone и iPad браузер Safari не поддерживает вибрацию сайтов — на Android отклик работает.'
+      : 'Этот браузер не поддерживает API вибрации.';
+    hintEl.classList.remove('hidden');
+  } else if (justBlockedInFrame || status.inIframe) {
+    hintEl.textContent = 'Во встроенном окне предпросмотра вибрация может блокироваться браузером — откройте приложение в отдельной вкладке или установите как PWA на Android.';
+    hintEl.classList.remove('hidden');
+  } else {
+    hintEl.classList.add('hidden');
+  }
+}
+
+export function previewHapticsSetting(checked) {
+  if (checked) {
+    const ok = triggerHaptic('success', { force: true });
+    updateProfileHapticsHint(!ok);
+  } else {
+    updateProfileHapticsHint(false);
+  }
 }
 
 export function selectProfileGender(g) {
@@ -1239,11 +1278,17 @@ export function saveProfileSettings(e) {
   const prevBfEnded = Boolean(store.appState.breastfeedingEnded);
   const nextBfEnded = bfEndedChk ? Boolean(bfEndedChk.checked) : prevBfEnded;
 
+  const hapticsChk = document.getElementById('profile-haptics-checkbox');
+  const prevHaptics = store.appState.hapticsEnabled !== false;
+  const nextHaptics = hapticsChk ? Boolean(hapticsChk.checked) : prevHaptics;
+
   if (name) store.appState.babyName = name;
   store.appState.babyDob = dob;
   store.appState.babyGender = store.tempGenderSelection;
   store.appState.autoNightAfter23 = nextAutoNight;
   store.appState.breastfeedingEnded = nextBfEnded;
+  store.appState.hapticsEnabled = nextHaptics;
+  setHapticsEnabled(nextHaptics);
   if (nextBfEnded && !prevBfEnded) {
     store.appState.breastfeedingWeanPromptDismissed = true;
     const feedTimer = store.appState.timers?.feeding;
@@ -1268,5 +1313,6 @@ export function saveProfileSettings(e) {
   if (nextAutoNight && !prevAutoNight && typeof hooks.maybeAutoOpenNightMode === 'function') {
     hooks.maybeAutoOpenNightMode({ forceOnLaunch: true });
   }
+  triggerHaptic('success');
   showToast('Данные профиля сохранены');
 }

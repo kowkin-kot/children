@@ -8,21 +8,23 @@ import {
 } from '../data/daily-exercises.js';
 import { store, calculateBabyAge } from '../state.js';
 import { saveAppState } from '../firebase.js';
-import { escapeHtml, getTodayIso, formatDateRu, showToast } from '../utils.js';
+import { escapeHtml, getTodayIso, formatDateRu, showToast, replayAnimationClass, triggerHaptic } from '../utils.js';
 import {
   renderHomeSafetyAudit,
   renderSleepInsights,
   renderWardrobeHelper,
   renderPackingLists
 } from './advice-tools.js';
+import { renderQuietNapCalculator } from './quiet-nap.js';
 
-const VALID_ADVICE_SUBTABS = ['guides', 'exercises', 'safety', 'sleep_insights', 'wardrobe', 'packing'];
+const VALID_ADVICE_SUBTABS = ['guides', 'exercises', 'safety', 'sleep_insights', 'quiet_nap', 'wardrobe', 'packing'];
 
 let activeAdviceSubtab = 'guides';
 let activeAdviceCategory = 'all';
 let activeAdviceAge = 'all';
 let selectedExerciseStageId = null;
 let activeExerciseCategory = 'all';
+let justCheckedExerciseKey = '';
 
 const ADVICE_AGE_RANGES = {
   all: null,
@@ -33,8 +35,14 @@ const ADVICE_AGE_RANGES = {
 };
 
 export function setAdviceSubtab(subtab) {
-  activeAdviceSubtab = VALID_ADVICE_SUBTABS.includes(subtab) ? subtab : 'guides';
+  const nextSubtab = VALID_ADVICE_SUBTABS.includes(subtab) ? subtab : 'guides';
+  const changed = activeAdviceSubtab !== nextSubtab;
+  activeAdviceSubtab = nextSubtab;
   renderSymptoms();
+  if (changed) {
+    const panel = document.getElementById(`advice-subtab-${nextSubtab}`);
+    replayAnimationClass(panel, 'tab-enter-anim');
+  }
 }
 
 export function setAdviceCategory(category) {
@@ -83,7 +91,9 @@ export function toggleDailyExercise(exerciseId) {
   } else {
     delete appState.dailyExercises[key];
   }
-  appState.dailyExercisesUpdatedAt[key] = Date.now();
+  const prevTs = Number(appState.dailyExercisesUpdatedAt[key]) || 0;
+  appState.dailyExercisesUpdatedAt[key] = Math.max(Date.now(), prevTs + 1);
+  justCheckedExerciseKey = nextVal ? key : '';
   saveAppState();
   renderDailyExercises();
 
@@ -92,9 +102,14 @@ export function toggleDailyExercise(exerciseId) {
     if (stage) {
       const doneInStage = stage.items.filter(it => appState.dailyExercises[`${todayIso}__${it.id}`]).length;
       if (doneInStage === stage.items.length) {
+        triggerHaptic('success');
         showToast('Все упражнения на сегодня выполнены!');
+        return;
       }
     }
+    triggerHaptic('soft');
+  } else {
+    triggerHaptic('soft');
   }
 }
 
@@ -218,14 +233,16 @@ export function renderDailyExercises() {
   }).join('');
 
   const renderExerciseCard = (item) => {
-    const checked = Boolean(dailyMap[`${todayIso}__${item.id}`]);
+    const key = `${todayIso}__${item.id}`;
+    const checked = Boolean(dailyMap[key]);
+    const popCls = checked && justCheckedExerciseKey === key ? ' check-pop-anim' : '';
     return `
       <div class="rounded-2xl border transition ${
         checked
           ? 'bg-emerald-50/45 dark:bg-emerald-950/20 border-emerald-200/80 dark:border-emerald-800/60'
           : 'bg-white dark:bg-slate-900 border-stone-200/70 dark:border-slate-800'
       }">
-        <button type="button" role="checkbox" aria-checked="${checked ? 'true' : 'false'}" onclick="toggleDailyExercise('${escapeHtml(item.id)}')" class="w-full text-left p-4 flex items-start gap-3.5 cursor-pointer select-none min-h-[56px]">
+        <button type="button" role="checkbox" aria-checked="${checked ? 'true' : 'false'}" onclick="toggleDailyExercise('${escapeHtml(item.id)}')" class="w-full text-left p-4 flex items-start gap-3.5 cursor-pointer select-none min-h-[56px]${popCls}">
           <span aria-hidden="true" class="mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition ${
             checked
               ? 'bg-emerald-500 border-emerald-500 text-white'
@@ -337,6 +354,7 @@ export function renderDailyExercises() {
       проводите гимнастику и массаж на ровной твёрдой поверхности, когда малыш выспался и в хорошем настроении (не сразу после еды и без слёз). Новый день автоматически обнулит отметки. При выраженном гипертонусе, кривошее или сомнениях согласуйте комплекс с вашим педиатром.
     </div>
   `;
+  justCheckedExerciseKey = '';
 }
 
 export function renderSymptoms() {
@@ -362,6 +380,10 @@ export function renderSymptoms() {
   }
   if (activeAdviceSubtab === 'sleep_insights') {
     renderSleepInsights();
+    return;
+  }
+  if (activeAdviceSubtab === 'quiet_nap') {
+    renderQuietNapCalculator();
     return;
   }
   if (activeAdviceSubtab === 'wardrobe') {
