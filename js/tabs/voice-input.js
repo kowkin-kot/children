@@ -1,6 +1,6 @@
 // Голосовой ввод событий в журнал: Web Speech API (ru-RU), разбор фраз на русском и быстрое выполнение/отмена
 
-import { store, hooks, getCurrentCaregiverName, markDeletedId } from '../state.js';
+import { store, hooks, getCurrentCaregiverName, markDeletedId, resolveActiveSleepTimerKind } from '../state.js';
 import {
   escapeHtml,
   generateEntityId,
@@ -420,7 +420,7 @@ export function parseRussianVoiceCommand(rawText, appState = store.appState, now
       status: 'ready',
       kind: 'stop_timer',
       timerKey: 'sleep',
-      actionLabel: `Завершить ${timers.sleep.sleepType === 'night' ? 'ночной' : 'дневной'} сон`,
+      actionLabel: `Завершить ${resolveActiveSleepTimerKind(timers.sleep, store.appState) === 'night' ? 'ночной' : 'дневной'} сон`,
       detailLine: `Таймер идёт с ${formatClockHHMM(timers.sleep.startTime)} (${formatMinutesHuman(elapsedMin)})`,
       badgeColor: 'bg-indigo-500',
       original
@@ -668,9 +668,10 @@ export function parseRussianVoiceCommand(rawText, appState = store.appState, now
   // 5. Сон (таймер или завершённая запись)
   if (/(?:^|\s)(?:уснул[а-я]*|заснул[а-я]*|уложил[а-я]*|укладыва[а-я]*|спат[а-я]*|спал[а-я]*|поспал[а-я]*|сон|сна|спит)(?=\s|$)/.test(norm)) {
     const explicitSleepType = /ночн/.test(norm) ? 'night' : /дневн/.test(norm) ? 'day' : 'auto';
+    const sleepTypeManual = explicitSleepType !== 'auto';
     if (t.durationMin > 0 || t.hasExplicitTimeRange) {
       const bounds = resolveLogBounds(t, nowTs, 0);
-      const sType = explicitSleepType === 'auto' ? detectSleepTypeByHour(bounds.startTime) : explicitSleepType;
+      const sType = sleepTypeManual ? explicitSleepType : detectSleepTypeByHour(bounds.startTime);
       const sLabel = sType === 'night' ? 'Ночной сон' : 'Дневной сон';
       const title = `${sLabel} (${formatMinutesHuman(bounds.durationMin)})`;
       return {
@@ -678,6 +679,7 @@ export function parseRussianVoiceCommand(rawText, appState = store.appState, now
         kind: 'log_entry',
         logType: 'sleep',
         sleepType: sType,
+        sleepTypeManual,
         title,
         startTime: bounds.startTime,
         endTime: bounds.endTime,
@@ -704,13 +706,14 @@ export function parseRussianVoiceCommand(rawText, appState = store.appState, now
     const startTs = t.agoMin !== null
       ? nowTs - t.agoMin * 60000
       : (t.hasClockTime && t.startTime ? t.startTime : nowTs);
-    const sType = explicitSleepType === 'auto' ? detectSleepTypeByHour(startTs) : explicitSleepType;
+    const sType = sleepTypeManual ? explicitSleepType : detectSleepTypeByHour(startTs);
     const sLabel = sType === 'night' ? 'Ночной сон' : 'Дневной сон';
     return {
       status: 'ready',
       kind: 'start_timer',
       timerKey: 'sleep',
       sleepType: sType,
+      sleepTypeManual,
       startTime: startTs,
       actionLabel: `Запустить таймер: ${sLabel}`,
       detailLine: `Старт с ${formatClockHHMM(startTs)}`,
@@ -937,7 +940,7 @@ function executeVoiceParsedCommand(parsed) {
       }
     }
 
-    if (isNearNow && !(parsed.timerKey === 'sleep' && parsed.sleepType)) {
+    if (isNearNow && !(parsed.timerKey === 'sleep' && parsed.sleepTypeManual)) {
       toggleTimer(parsed.timerKey);
       voiceState.lastUndo = {
         type: 'start_timer',
@@ -955,7 +958,8 @@ function executeVoiceParsedCommand(parsed) {
     timer.updatedAt = Math.max(now, (Number(timer.updatedAt) || 0) + 1);
     let autoAwake = null;
     if (parsed.timerKey === 'sleep') {
-      timer.sleepType = parsed.sleepType || detectSleepTypeByHour(startTs);
+      timer.sleepTypeManual = Boolean(parsed.sleepTypeManual);
+      timer.sleepType = parsed.sleepTypeManual ? parsed.sleepType : detectSleepTypeByHour(startTs);
       autoAwake = maybeAutoInsertAwakeGapBeforeSleep(startTs);
       if (autoAwake) {
         store.appState.journalLogs.sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
@@ -1074,6 +1078,7 @@ function executeVoiceParsedCommand(parsed) {
     if (parsed.subtype) entry.subtype = parsed.subtype;
     if (parsed.firstBreast && parsed.subtype === 'both') entry.firstBreast = parsed.firstBreast;
     if (parsed.sleepType) entry.sleepType = parsed.sleepType;
+    if (parsed.logType === 'sleep') entry.sleepTypeManual = Boolean(parsed.sleepTypeManual);
     if (parsed.amountMl > 0) entry.amountMl = parsed.amountMl;
     if (parsed.logType === 'pumping') {
       if (parsed.leftMl > 0) entry.leftMl = parsed.leftMl;

@@ -206,6 +206,9 @@ function hasLocalAdditionsOverCloud(mergedState, cloudState) {
       if ((Number(ts) || 0) > (Number(cMap[k]) || 0)) return true;
     }
   }
+  if ((Number(mergedState.profileUpdatedAt) || 0) > (Number(cloudNorm.profileUpdatedAt) || 0)) {
+    return true;
+  }
   if ((Number(mergedState.notifications?.updatedAt) || 0) > (Number(cloudNorm.notifications?.updatedAt) || 0)) {
     return true;
   }

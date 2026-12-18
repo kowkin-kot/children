@@ -62,6 +62,8 @@ import {
   revokeFamilyInviteUI,
   copyFamilyInviteCode,
   previewHapticsSetting,
+  updateProfileNightSleepPreview,
+  applyProfileNightSleepPreset,
   saveProfileSettings
 } from './ui-shell.js';
 import {
@@ -451,6 +453,8 @@ Object.assign(window, {
   deleteDiaryEntry,
   closeModal,
   previewHapticsSetting,
+  updateProfileNightSleepPreview,
+  applyProfileNightSleepPreset,
   saveProfileSettings,
   selectProfileGender,
   selectProfileCaregiverRole,

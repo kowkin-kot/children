@@ -8,7 +8,11 @@ import {
   getAgeSleepAndFeedNorms,
   computeHereAndNowMetrics,
   getCurrentCaregiverName,
-  writeCaregiverName
+  writeCaregiverName,
+  getNightSleepWindow,
+  normalizeNightSleepWindow,
+  parseClockHHMMToMinutes,
+  resolveActiveSleepTimerKind
 } from './state.js';
 import {
   escapeHtml,
@@ -185,7 +189,7 @@ export function renderHereAndNowWidget() {
       : 'Нет записей';
 
   const wakeSub = m.sleepActive
-    ? (appState.timers.sleep.sleepType === 'night' ? 'Ночной сон' : 'Дневной сон')
+    ? (resolveActiveSleepTimerKind(appState.timers.sleep, appState) === 'night' ? 'Ночной сон' : 'Дневной сон')
     : m.shortNapAdjusted
       ? `Сокращено до ${formatMinutesHuman(m.adjustedWakeWindowMin)}`
       : `Норма окна: ${formatMinutesHuman(m.norms.wakeWindowMin)}`;
@@ -1196,6 +1200,13 @@ export function openProfileModal() {
   selectProfileGender(store.appState.babyGender || 'girl');
   applyThemeMode(store.appState.themeMode || 'auto');
 
+  const nightWin = getNightSleepWindow(store.appState);
+  const nightStartInp = document.getElementById('profile-night-start-input');
+  const nightEndInp = document.getElementById('profile-night-end-input');
+  if (nightStartInp) nightStartInp.value = nightWin.startClock;
+  if (nightEndInp) nightEndInp.value = nightWin.endClock;
+  updateProfileNightSleepPreview();
+
   const autoNightChk = document.getElementById('profile-auto-night-checkbox');
   if (autoNightChk) autoNightChk.checked = Boolean(store.appState.autoNightAfter23);
 
@@ -1265,11 +1276,59 @@ export function selectProfileGender(g) {
   }
 }
 
+export function updateProfileNightSleepPreview() {
+  const startInp = document.getElementById('profile-night-start-input');
+  const endInp = document.getElementById('profile-night-end-input');
+  const previewEl = document.getElementById('profile-night-sleep-preview');
+  const curWin = getNightSleepWindow(store.appState);
+  const startStr = startInp?.value || curWin.startClock;
+  const endStr = endInp?.value || curWin.endClock;
+  const startMin = parseClockHHMMToMinutes(startStr, curWin.startMin);
+  const endMin = parseClockHHMMToMinutes(endStr, curWin.endMin);
+
+  if (previewEl) {
+    if (startMin === endMin) {
+      previewEl.textContent = 'Начало и окончание ночного сна не могут совпадать';
+      previewEl.className = 'text-[11px] font-semibold text-rose-600 dark:text-rose-400 tabular-nums';
+    } else {
+      const win = normalizeNightSleepWindow(startMin, endMin);
+      previewEl.textContent = `Ночь: ${win.label} (${formatMinutesHuman(win.nightDurationMin)}) · День: ${win.dayLabel}`;
+      previewEl.className = 'text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 tabular-nums';
+    }
+  }
+
+  const key = `${startStr}-${endStr}`;
+  document.querySelectorAll('.profile-night-preset-btn').forEach(btn => {
+    const active = btn.getAttribute('data-night-preset') === key;
+    btn.className = active
+      ? 'profile-night-preset-btn py-1.5 px-2 rounded-xl border border-indigo-400 bg-indigo-500 text-white text-[11px] font-bold tabular-nums shadow-2xs transition'
+      : 'profile-night-preset-btn py-1.5 px-2 rounded-xl border border-stone-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold tabular-nums transition';
+  });
+}
+
+export function applyProfileNightSleepPreset(startClock, endClock) {
+  const startInp = document.getElementById('profile-night-start-input');
+  const endInp = document.getElementById('profile-night-end-input');
+  if (startInp) startInp.value = startClock;
+  if (endInp) endInp.value = endClock;
+  updateProfileNightSleepPreview();
+}
+
 export function saveProfileSettings(e) {
   if (e) e.preventDefault();
   const name = (document.getElementById('profile-name-input')?.value || '').trim();
   const dob = document.getElementById('profile-dob-input')?.value || getTodayIso();
   const roleVal = (document.getElementById('profile-caregiver-input')?.value || '').trim();
+  const curWin = getNightSleepWindow(store.appState);
+  const nightStartVal = document.getElementById('profile-night-start-input')?.value || curWin.startClock;
+  const nightEndVal = document.getElementById('profile-night-end-input')?.value || curWin.endClock;
+  const nextNightStartMin = parseClockHHMMToMinutes(nightStartVal, curWin.startMin);
+  const nextNightEndMin = parseClockHHMMToMinutes(nightEndVal, curWin.endMin);
+  if (nextNightStartMin === nextNightEndMin) {
+    showToast('Укажите разное время начала и окончания ночного сна');
+    return;
+  }
+
   const autoNightChk = document.getElementById('profile-auto-night-checkbox');
   const prevAutoNight = Boolean(store.appState.autoNightAfter23);
   const nextAutoNight = autoNightChk ? Boolean(autoNightChk.checked) : prevAutoNight;
@@ -1285,10 +1344,19 @@ export function saveProfileSettings(e) {
   if (name) store.appState.babyName = name;
   store.appState.babyDob = dob;
   store.appState.babyGender = store.tempGenderSelection;
+  store.appState.nightSleepStartMin = nextNightStartMin;
+  store.appState.nightSleepEndMin = nextNightEndMin;
   store.appState.autoNightAfter23 = nextAutoNight;
   store.appState.breastfeedingEnded = nextBfEnded;
   store.appState.hapticsEnabled = nextHaptics;
   setHapticsEnabled(nextHaptics);
+
+  const sleepTimer = store.appState.timers?.sleep;
+  if (sleepTimer && sleepTimer.active && !sleepTimer.sleepTypeManual) {
+    sleepTimer.sleepType = resolveActiveSleepTimerKind(sleepTimer, store.appState);
+    sleepTimer.updatedAt = Math.max(Date.now(), (Number(sleepTimer.updatedAt) || 0) + 1);
+  }
+
   if (nextBfEnded && !prevBfEnded) {
     store.appState.breastfeedingWeanPromptDismissed = true;
     const feedTimer = store.appState.timers?.feeding;
@@ -1310,6 +1378,9 @@ export function saveProfileSettings(e) {
   closeModal('modal-profile');
   saveAppState();
   hooks.renderAll();
+  if (typeof hooks.renderQuietNapCalculator === 'function') {
+    hooks.renderQuietNapCalculator();
+  }
   if (nextAutoNight && !prevAutoNight && typeof hooks.maybeAutoOpenNightMode === 'function') {
     hooks.maybeAutoOpenNightMode({ forceOnLaunch: true });
   }

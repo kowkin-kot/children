@@ -7,7 +7,14 @@ import {
   getWeatherOutfitRecommendation,
   PACKING_LIST_TEMPLATES
 } from '../data/advice-tools-data.js';
-import { store, calculateBabyAge, getAgeSleepAndFeedNorms, markDeletedId } from '../state.js';
+import {
+  store,
+  calculateBabyAge,
+  getAgeSleepAndFeedNorms,
+  markDeletedId,
+  getNightSleepWindow,
+  resolveSleepLogKind
+} from '../state.js';
 import { saveAppState } from '../firebase.js';
 import {
   escapeHtml,
@@ -210,12 +217,8 @@ function mergeSleepIntervals(intervals) {
   return out;
 }
 
-function isNightSleepSegment(log, startMs, endMs) {
-  if (log.sleepType === 'night') return true;
-  if (log.sleepType === 'day') return false;
-  const h = new Date(startMs).getHours();
-  const durMin = Math.round((endMs - startMs) / 60000);
-  return h >= 19 || h < 6 || (h >= 18 && durMin >= 180);
+function isNightSleepSegment(log, startMs, endMs, appState = store.appState) {
+  return resolveSleepLogKind(log, startMs, endMs, appState) === 'night';
 }
 
 function formatModClockFromNightMin(clockMin) {
@@ -225,7 +228,8 @@ function formatModClockFromNightMin(clockMin) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-function analyzeNightSleepFactors(appState, windowDays) {
+export function analyzeNightSleepFactors(appState, windowDays) {
+  const win = getNightSleepWindow(appState);
   const logs = Array.isArray(appState?.journalLogs) ? appState.journalLogs : [];
   const sleepLogs = logs
     .filter(l => l && l.type === 'sleep')
@@ -247,6 +251,12 @@ function analyzeNightSleepFactors(appState, windowDays) {
   const nowDate = new Date();
   const todayMid = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate(), 0, 0, 0, 0).getTime();
 
+  const winStartFromDayMidnight = win.startMin >= 12 * 60 ? win.startMin : (1440 + win.startMin);
+  const winEndFromNextMidnight = 1440 + win.endMin;
+  const eveningStartOffsetMin = Math.max(12 * 60, winStartFromDayMidnight - 90);
+  const morningEndOffsetMin = winEndFromNextMidnight + 90;
+  const dayMorningOffsetMin = Math.max(0, win.endMin - 60);
+
   const records = [];
 
   // Идём с вчерашнего вечера (i = 1) назад на windowDays дней, чтобы каждая ночь была завершена
@@ -255,13 +265,13 @@ function analyzeNightSleepFactors(appState, windowDays) {
     const dayDate = new Date(dayStart);
     const dateIso = `${dayDate.getFullYear()}-${String(dayDate.getMonth() + 1).padStart(2, '0')}-${String(dayDate.getDate()).padStart(2, '0')}`;
 
-    const eveningCutoff = dayStart + 18 * 3600000; // 18:00 текущего дня
-    const morningCutoff = dayStart + 31 * 3600000; // 07:00 следующего дня
-    const dayMorning = dayStart + 6 * 3600000;     // 06:00 текущего дня
+    const eveningCutoff = dayStart + eveningStartOffsetMin * 60000;
+    const morningCutoff = dayStart + morningEndOffsetMin * 60000;
+    const dayMorning = dayStart + dayMorningOffsetMin * 60000;
 
     const nightSegments = sleepLogs.filter(s => {
       if (s.start < eveningCutoff || s.start >= morningCutoff) return false;
-      return isNightSleepSegment(s.raw, s.start, s.end);
+      return isNightSleepSegment(s.raw, s.start, s.end, appState);
     });
 
     if (nightSegments.length === 0) continue;
@@ -278,7 +288,7 @@ function analyzeNightSleepFactors(appState, windowDays) {
 
     const dayNaps = sleepLogs.filter(s => {
       if (s.start < dayMorning || s.start >= bedtimeMs) return false;
-      return !isNightSleepSegment(s.raw, s.start, s.end);
+      return !isNightSleepSegment(s.raw, s.start, s.end, appState);
     });
     const mergedDayNaps = mergeSleepIntervals(dayNaps.map(s => ({ start: s.start, end: s.end })));
     const daySleepMin = Math.round(mergedDayNaps.reduce((acc, iv) => acc + (iv.end - iv.start), 0) / 60000);
@@ -327,6 +337,7 @@ export function renderSleepInsights() {
   if (!container) return;
 
   const appState = store.appState;
+  const win = getNightSleepWindow(appState);
   const records = analyzeNightSleepFactors(appState, sleepInsightsDays);
   const norms = getAgeSleepAndFeedNorms();
 
@@ -343,6 +354,17 @@ export function renderSleepInsights() {
     `;
   }).join('');
 
+  const regimeBadgeBarHtml = `
+    <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/35 border border-indigo-200/60 dark:border-indigo-800/50 text-[11px]">
+      <div class="text-indigo-900 dark:text-indigo-200">
+        Ваш период ночи: <strong class="tabular-nums">${escapeHtml(win.label)}</strong> (${formatMinutesHuman(win.nightDurationMin)}) · день <span class="tabular-nums">${escapeHtml(win.dayLabel)}</span>
+      </div>
+      <button type="button" onclick="openProfileModal()" class="px-2.5 py-1 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 text-indigo-600 dark:text-indigo-300 font-bold hover:bg-indigo-50 dark:hover:bg-indigo-900/50 transition cursor-pointer shrink-0">
+        Изменить в профиле
+      </button>
+    </div>
+  `;
+
   if (records.length < 3) {
     container.innerHTML = `
       <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-2xs">
@@ -353,6 +375,8 @@ export function renderSleepInsights() {
           </div>
           <div class="flex items-center gap-1.5">${periodButtonsHtml}</div>
         </div>
+
+        ${regimeBadgeBarHtml}
 
         <div class="rounded-2xl border border-stone-200/70 dark:border-slate-800 bg-warmgray/50 dark:bg-slate-800/50 p-5 text-center space-y-2.5">
           <div class="font-display font-bold text-sm text-slate-800 dark:text-slate-100">
@@ -486,6 +510,21 @@ export function renderSleepInsights() {
 
   insights.sort((a, b) => b.absImpact - a.absImpact);
 
+  const windDownClock = formatModClockFromNightMin(win.startMin - 30);
+  const lastNapLimitClock = formatModClockFromNightMin(win.startMin - Math.min(240, Math.max(90, norms.wakeWindowMin || 120)));
+  const targetBedtimeFromMidnight = win.startMin < 12 * 60 ? win.startMin + 1440 : win.startMin;
+  const bedtimeTargetDiffMin = Math.round(avgBedtimeMin - targetBedtimeFromMidnight);
+  const targetDayQuotaMin = Math.max(60, Math.round((norms.dailySleepTargetMin || 840) - avgNightMin));
+  const regimeAdviceLines = [];
+  if (Math.abs(bedtimeTargetDiffMin) <= 25) {
+    regimeAdviceLines.push(`Фактический отбой (~${formatModClockFromNightMin(avgBedtimeMin)}) точно попадает в ваш ночной график с ${win.startClock}.`);
+  } else if (bedtimeTargetDiffMin > 25) {
+    regimeAdviceLines.push(`Средний отбой (~${formatModClockFromNightMin(avgBedtimeMin)}) сдвинут на ${bedtimeTargetDiffMin} мин позже цели ${win.startClock} — начинайте спокойный ритуал около ${windDownClock}, а последний дневной сон завершайте до ${lastNapLimitClock}.`);
+  } else {
+    regimeAdviceLines.push(`Малыш обычно засыпает на ${Math.abs(bedtimeTargetDiffMin)} мин раньше настроенного старта ночи (${win.startClock}) — при желании можно сдвинуть начало ночи на ~${formatModClockFromNightMin(avgBedtimeMin)}.`);
+  }
+  regimeAdviceLines.push(`При средней ночи ${formatMinutesHuman(avgNightMin)} ориентир дневного сна по возрасту — около ${formatMinutesHuman(targetDayQuotaMin)} (сейчас днём в среднем ${formatMinutesHuman(avgDayMin)}).`);
+
   const recent10 = records.slice(0, 10).reverse();
   const maxNightChart = Math.max(480, ...recent10.map(r => r.nightMin));
 
@@ -498,6 +537,8 @@ export function renderSleepInsights() {
         </div>
         <div class="flex items-center gap-1.5">${periodButtonsHtml}</div>
       </div>
+
+      ${regimeBadgeBarHtml}
 
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <div class="p-3 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/35 border border-indigo-200/60 dark:border-indigo-800/50">
@@ -516,6 +557,11 @@ export function renderSleepInsights() {
           <div class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">${avgLastWwMin !== null ? 'Окно перед сном' : 'Дневной сон'}</div>
           <div class="font-display font-extrabold text-base text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">${formatMinutesHuman(avgLastWwMin !== null ? avgLastWwMin : avgDayMin)}</div>
         </div>
+      </div>
+
+      <div class="rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/60 p-3.5 space-y-1">
+        <div class="text-xs font-extrabold text-emerald-800 dark:text-emerald-200">Советы под ваш график ${escapeHtml(win.label)}</div>
+        ${regimeAdviceLines.map(line => `<p class="text-[11px] text-emerald-900/90 dark:text-emerald-200/90 leading-relaxed">• ${escapeHtml(line)}</p>`).join('')}
       </div>
     </div>
 

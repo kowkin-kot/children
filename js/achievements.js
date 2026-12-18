@@ -1,6 +1,6 @@
 // Система ачивок и достижений «Малыш+» (27 основных многоуровневых значков + 9 секретных и семейных, 36 уникальных иконок)
 
-import { store, calculateBabyAge } from './state.js';
+import { store, calculateBabyAge, resolveSleepLogKind } from './state.js';
 import {
   escapeHtml,
   openModal,
@@ -185,7 +185,7 @@ function buildMetricsContext(appState) {
       }
       if (dayKey && dayFlags.has(dayKey)) {
         const flags = dayFlags.get(dayKey);
-        if (type === 'sleep' && hour >= 18 && hour <= 23) {
+        if (type === 'sleep' && ((hour >= 18 && hour <= 23) || resolveSleepLogKind(log, startTs, log.endTime, appState) === 'night')) {
           flags.eveningSleep = true;
         }
         if (type === 'bath' && hour >= 17 && hour <= 23) {

@@ -1,6 +1,14 @@
 // Инструмент раздела «Советы»: Калькулятор «Окно тихого часа для мамы»
 
-import { store, hooks, calculateBabyAge, computeHereAndNowMetrics } from '../state.js';
+import {
+  store,
+  hooks,
+  calculateBabyAge,
+  computeHereAndNowMetrics,
+  getNightSleepWindow,
+  resolveSleepLogKind,
+  resolveActiveSleepTimerKind
+} from '../state.js';
 import {
   escapeHtml,
   formatClockHHMM,
@@ -96,24 +104,20 @@ function getAgeDayNapBaselines(ageMonths) {
   return { short: 45, morning: 65, midday: 105, evening: 45, general: 90, long: 130, cycle: 50 };
 }
 
-function getNapSlotInfo(ts) {
+function getNapSlotInfo(ts, appState = store.appState) {
   const d = new Date(ts);
   const hf = d.getHours() + d.getMinutes() / 60;
+  const win = getNightSleepWindow(appState);
+  const nightStartHf = win.startMin >= 12 * 60 ? win.startMin / 60 : 24;
   if (hf < 11.5) return { id: 'morning', label: 'Утренний сон' };
   if (hf < 15.5) return { id: 'midday', label: 'Обеденный сон' };
-  if (hf < 20.0) return { id: 'evening', label: 'Вечерний сон' };
+  if (hf < Math.max(17.5, nightStartHf - 0.5)) return { id: 'evening', label: 'Вечерний сон' };
   return { id: 'night_edge', label: 'Вечерний / поздний сон' };
 }
 
-function isDaytimeNapLog(log, startMs, endMs) {
+function isDaytimeNapLog(log, startMs, endMs, appState = store.appState) {
   if (!log || log.type !== 'sleep') return false;
-  if (log.sleepType === 'night') return false;
-  if (log.sleepType === 'day') return true;
-  const h = new Date(startMs).getHours();
-  const durMin = Math.round((endMs - startMs) / 60000);
-  if (h >= 20 || h < 6) return false;
-  if (h >= 19 && durMin >= 180) return false;
-  return true;
+  return resolveSleepLogKind(log, startMs, endMs, appState) === 'day';
 }
 
 function parseHHMMToTimestamp(hhmm, nowMs) {
@@ -133,7 +137,7 @@ function parseHHMMToTimestamp(hhmm, nowMs) {
 export function computeQuietNapForecast(appState, nowMs = Date.now(), overrides = {}) {
   const timer = appState?.timers?.sleep;
   const isSleepActive = Boolean(timer?.active && timer.startTime);
-  const isNightTimer = Boolean(isSleepActive && timer?.sleepType === 'night');
+  const isNightTimer = Boolean(isSleepActive && resolveActiveSleepTimerKind(timer, appState) === 'night');
   const age = calculateBabyAge(appState?.babyDob);
   const ageMonths = Math.max(0, Number(age?.monthsFloat) || 0);
   const ageBase = getAgeDayNapBaselines(ageMonths);
@@ -155,7 +159,7 @@ export function computeQuietNapForecast(appState, nowMs = Date.now(), overrides 
     startTs = parseHHMMToTimestamp(planTimeStr, nowMs);
   }
 
-  const slot = getNapSlotInfo(startTs);
+  const slot = getNapSlotInfo(startTs, appState);
   const cutoffMs = nowMs - 30 * 86400000;
   const logs = Array.isArray(appState?.journalLogs) ? appState.journalLogs : [];
 
@@ -167,14 +171,14 @@ export function computeQuietNapForecast(appState, nowMs = Date.now(), overrides 
     const e = Number(l.endTime) || (s + (Number(l.durationMin) || 0) * 60000);
     const durMin = Math.round((e - s) / 60000) || Number(l.durationMin) || 0;
     if (durMin < 12 || durMin > 240) continue;
-    if (!isDaytimeNapLog(l, s, e)) continue;
+    if (!isDaytimeNapLog(l, s, e, appState)) continue;
 
     const d = new Date(s);
     const hf = d.getHours() + d.getMinutes() / 60;
     allDayNaps.push({
       start: s,
       durMin,
-      slotId: getNapSlotInfo(s).id,
+      slotId: getNapSlotInfo(s, appState).id,
       hourFloat: hf
     });
   }

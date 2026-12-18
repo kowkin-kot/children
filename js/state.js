@@ -3,6 +3,122 @@
 import { LOCAL_ACCOUNTS_KEY, LOCAL_SESSION_KEY, LOCAL_CAREGIVER_KEY } from './config.js';
 import { getTodayIso } from './utils.js';
 
+export const DEFAULT_NIGHT_SLEEP_START_MIN = 19 * 60; // 19:00
+export const DEFAULT_NIGHT_SLEEP_END_MIN = 7 * 60;    // 07:00
+
+export function normalizeMinutesOfDay(val, fallback = 0) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return ((Math.round(fallback) % 1440) + 1440) % 1440;
+  return ((Math.round(n) % 1440) + 1440) % 1440;
+}
+
+export function formatClockMinutes(totalMin) {
+  const norm = normalizeMinutesOfDay(totalMin, 0);
+  const hh = Math.floor(norm / 60);
+  const mm = norm % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+export function parseClockHHMMToMinutes(str, fallback = 0) {
+  const m = String(str || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return normalizeMinutesOfDay(fallback, 0);
+  const hh = Math.max(0, Math.min(23, parseInt(m[1], 10)));
+  const mm = Math.max(0, Math.min(59, parseInt(m[2], 10)));
+  return hh * 60 + mm;
+}
+
+export function normalizeNightSleepWindow(startMin, endMin) {
+  let start = normalizeMinutesOfDay(startMin, DEFAULT_NIGHT_SLEEP_START_MIN);
+  let end = normalizeMinutesOfDay(endMin, DEFAULT_NIGHT_SLEEP_END_MIN);
+  if (start === end) {
+    start = DEFAULT_NIGHT_SLEEP_START_MIN;
+    end = DEFAULT_NIGHT_SLEEP_END_MIN;
+  }
+  const crossesMidnight = start > end;
+  const nightDurationMin = crossesMidnight ? (1440 - start + end) : (end - start);
+  const dayDurationMin = 1440 - nightDurationMin;
+  const startClock = formatClockMinutes(start);
+  const endClock = formatClockMinutes(end);
+  return {
+    startMin: start,
+    endMin: end,
+    crossesMidnight,
+    nightDurationMin,
+    dayDurationMin,
+    startClock,
+    endClock,
+    label: `${startClock}–${endClock}`,
+    dayLabel: `${endClock}–${startClock}`
+  };
+}
+
+export function getNightSleepWindow(appState = store?.appState) {
+  return normalizeNightSleepWindow(appState?.nightSleepStartMin, appState?.nightSleepEndMin);
+}
+
+export function isMinInNightWindow(minOfDay, winOrState = store?.appState) {
+  const win = (winOrState && typeof winOrState === 'object' && 'nightDurationMin' in winOrState)
+    ? winOrState
+    : getNightSleepWindow(winOrState);
+  const m = normalizeMinutesOfDay(minOfDay, 0);
+  if (win.crossesMidnight) {
+    return m >= win.startMin || m < win.endMin;
+  }
+  return m >= win.startMin && m < win.endMin;
+}
+
+export function isTimestampInNightWindow(ts, appState = store?.appState) {
+  const d = new Date(Number(ts) || Date.now());
+  const min = d.getHours() * 60 + d.getMinutes();
+  return isMinInNightWindow(min, appState);
+}
+
+export function isTimestampInDefaultNightWindow(ts) {
+  const d = new Date(Number(ts) || Date.now());
+  const min = d.getHours() * 60 + d.getMinutes();
+  return min >= DEFAULT_NIGHT_SLEEP_START_MIN || min < DEFAULT_NIGHT_SLEEP_END_MIN;
+}
+
+export function isSleepLogManuallyTyped(log) {
+  if (!log || log.type !== 'sleep') return false;
+  if (!log.sleepType || log.sleepType === 'auto') return false;
+  if (log.sleepTypeManual === true) return true;
+  if (log.sleepTypeManual === false) return false;
+  // Совместимость со старыми записями без флага sleepTypeManual:
+  // если тип совпадает со старым правилом 19:00–07:00, считаем его авто-определённым (пересчитается при смене режима)
+  const legacyAuto = isTimestampInDefaultNightWindow(log.startTime) ? 'night' : 'day';
+  return log.sleepType !== legacyAuto;
+}
+
+export function resolveSleepLogKind(log, startMs = null, endMs = null, appState = store?.appState) {
+  if (isSleepLogManuallyTyped(log)) {
+    return log.sleepType === 'night' ? 'night' : 'day';
+  }
+  const s = Number(startMs ?? log?.startTime) || Date.now();
+  const win = getNightSleepWindow(appState);
+  if (isTimestampInNightWindow(s, win)) return 'night';
+  const e = Number(endMs ?? log?.endTime) || (s + (Number(log?.durationMin) || 0) * 60000);
+  const durMin = e > s ? Math.round((e - s) / 60000) : (Number(log?.durationMin) || 0);
+  // Длительный непрерывный сон (≥ 4 ч), заходящий в настроенное ночное окно, также считается ночным
+  if (durMin >= 240) {
+    const midTs = s + Math.round((durMin * 60000) / 2);
+    if (isTimestampInNightWindow(midTs, win) || isTimestampInNightWindow(e - 60000, win)) {
+      return 'night';
+    }
+  }
+  return 'day';
+}
+
+export function resolveActiveSleepTimerKind(timer, appState = store?.appState) {
+  if (!timer) return 'day';
+  if (timer.sleepTypeManual === true) {
+    return timer.sleepType === 'night' ? 'night' : 'day';
+  }
+  return isTimestampInNightWindow(timer.active && timer.startTime ? timer.startTime : Date.now(), appState)
+    ? 'night'
+    : 'day';
+}
+
 export function createDefaultState(babyName = '', babyDob = '') {
   return {
     babyName: babyName || 'Малыш',
@@ -10,6 +126,8 @@ export function createDefaultState(babyName = '', babyDob = '') {
     babyGender: 'girl',
     themeMode: 'auto',
     autoNightAfter23: false,
+    nightSleepStartMin: DEFAULT_NIGHT_SLEEP_START_MIN,
+    nightSleepEndMin: DEFAULT_NIGHT_SLEEP_END_MIN,
     hapticsEnabled: true,
     profileUpdatedAt: 0,
     uiUpdatedAt: 0,
@@ -182,6 +300,7 @@ function normalizeLegacyTrackerLog(item) {
   if (subtype) normalized.subtype = subtype;
   if (firstBreast && subtype === 'both') normalized.firstBreast = firstBreast;
   if (sleepType) normalized.sleepType = sleepType;
+  if (typeof item.sleepTypeManual === 'boolean') normalized.sleepTypeManual = item.sleepTypeManual;
   if (item.note) normalized.note = item.note;
   if (item.autoGenerated) normalized.autoGenerated = true;
   if (typeof item.author === 'string' && item.author.trim()) {
@@ -430,6 +549,8 @@ export function mergeStateWithDefaults(rawState) {
     return merged;
   };
 
+  const normNightWin = normalizeNightSleepWindow(rawState.nightSleepStartMin, rawState.nightSleepEndMin);
+
   return {
     ...base,
     ...rawState,
@@ -437,6 +558,8 @@ export function mergeStateWithDefaults(rawState) {
     babyDob: resolvedBabyDob,
     babyGender: resolvedGender,
     autoNightAfter23: Boolean(rawState.autoNightAfter23),
+    nightSleepStartMin: normNightWin.startMin,
+    nightSleepEndMin: normNightWin.endMin,
     hapticsEnabled: rawState.hapticsEnabled !== false,
     profileUpdatedAt: Number(rawState.profileUpdatedAt) || 0,
     uiUpdatedAt: Number(rawState.uiUpdatedAt) || 0,
@@ -1139,12 +1262,19 @@ export function mergeAccountStates(statesList) {
     }
   }
 
+  const mergedNightWin = normalizeNightSleepWindow(
+    bestProfileTs > 0 ? profileWinner.nightSleepStartMin : latestNorm.nightSleepStartMin,
+    bestProfileTs > 0 ? profileWinner.nightSleepEndMin : latestNorm.nightSleepEndMin
+  );
+
   const combined = {
     ...latestNorm,
     babyName: (bestProfileTs > 0 ? profileWinner.babyName : '') || explicitBabyName || latestNorm.babyName || 'Малыш',
     babyDob: (bestProfileTs > 0 ? profileWinner.babyDob : '') || explicitBabyDob || latestNorm.babyDob || getTodayIso(),
     babyGender: (bestProfileTs > 0 ? profileWinner.babyGender : '') || explicitGender || latestNorm.babyGender || 'girl',
     autoNightAfter23: bestProfileTs > 0 ? Boolean(profileWinner.autoNightAfter23) : Boolean(latestNorm.autoNightAfter23),
+    nightSleepStartMin: mergedNightWin.startMin,
+    nightSleepEndMin: mergedNightWin.endMin,
     hapticsEnabled: bestProfileTs > 0 ? (profileWinner.hapticsEnabled !== false) : (latestNorm.hapticsEnabled !== false),
     milkFeedingEnded: bestProfileTs > 0 ? Boolean(profileWinner.milkFeedingEnded) : Boolean(latestNorm.milkFeedingEnded),
     breastfeedingEnded: bestProfileTs > 0 ? Boolean(profileWinner.breastfeedingEnded) : Boolean(latestNorm.breastfeedingEnded),
@@ -1493,8 +1623,7 @@ export function computeHereAndNowMetrics() {
     wakeMin = Math.max(0, Math.round((now - wakeStartTs) / 60000));
 
     const durMin = Number(lastSleep.durationMin) || Math.round(((lastSleep.endTime || wakeStartTs) - (lastSleep.startTime || wakeStartTs)) / 60000);
-    const startHour = new Date(lastSleep.startTime || wakeStartTs).getHours();
-    const isDayNap = lastSleep.sleepType === 'day' || (lastSleep.sleepType !== 'night' && startHour >= 7 && startHour < 19);
+    const isDayNap = resolveSleepLogKind(lastSleep, lastSleep.startTime || wakeStartTs, lastSleep.endTime || wakeStartTs, appState) === 'day';
 
     if (isDayNap && durMin > 0 && durMin < norms.shortNapThresholdMin) {
       shortNapAdjusted = true;
@@ -1599,6 +1728,7 @@ export function computeHereAndNowMetrics() {
 
   return {
     norms,
+    nightSleepWindow: getNightSleepWindow(appState),
     sinceFeedMin,
     lastFeedTs,
     sleepActive,

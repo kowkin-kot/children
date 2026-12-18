@@ -1,7 +1,23 @@
 // Вкладка 2: Журнал событий, живые таймеры, прикорм, ручное добавление/редактирование и 24-часовая аналитика ритма
 
 import { SOLIDS_PRESETS } from '../data.js';
-import { store, hooks, calculateBabyAge, getAgeSleepAndFeedNorms, getCurrentCaregiverName, isBreastfeedingEnded, markDeletedId } from '../state.js';
+import {
+  store,
+  hooks,
+  DEFAULT_NIGHT_SLEEP_START_MIN,
+  DEFAULT_NIGHT_SLEEP_END_MIN,
+  calculateBabyAge,
+  getAgeSleepAndFeedNorms,
+  getCurrentCaregiverName,
+  isBreastfeedingEnded,
+  markDeletedId,
+  getNightSleepWindow,
+  isTimestampInNightWindow,
+  isSleepLogManuallyTyped,
+  resolveSleepLogKind,
+  resolveActiveSleepTimerKind,
+  formatClockMinutes
+} from '../state.js';
 import {
   escapeHtml,
   generateEntityId,
@@ -171,9 +187,15 @@ function formatDisplayLogTitle(log, overrideDurMin = null) {
   const actualDurMin = overrideDurMin !== null
     ? Math.max(0, Number(overrideDurMin) || 0)
     : (end > start ? Math.round((end - start) / 60000) : (Number(log?.durationMin) || 0));
-  if (actualDurMin > 0 && PURE_AUTO_TITLE_RE.test(rawTitle)) {
-    const baseLabel = rawTitle.replace(TRAILING_DURATION_RE, '').trim();
-    return `${baseLabel} (${formatMinutesHuman(actualDurMin)})`;
+  if (PURE_AUTO_TITLE_RE.test(rawTitle)) {
+    let baseLabel = rawTitle.replace(TRAILING_DURATION_RE, '').trim();
+    if (log?.type === 'sleep' && !isSleepLogManuallyTyped(log)) {
+      baseLabel = resolveSleepLogKind(log, start, end) === 'night' ? 'Ночной сон' : 'Дневной сон';
+    }
+    if (actualDurMin > 0) {
+      return `${baseLabel} (${formatMinutesHuman(actualDurMin)})`;
+    }
+    return baseLabel;
   }
   return rawTitle;
 }
@@ -462,14 +484,14 @@ export function saveSolidsFeedingNow() {
   showToast('Прикорм записан в журнал');
 }
 
-export function detectSleepTypeByHour(ts) {
-  const h = new Date(ts || Date.now()).getHours();
-  return (h >= 19 || h < 7) ? 'night' : 'day';
+export function detectSleepTypeByHour(ts, appState = store.appState) {
+  return isTimestampInNightWindow(ts || Date.now(), appState) ? 'night' : 'day';
 }
 
 export function toggleActiveSleepType() {
-  const cur = store.appState.timers.sleep.sleepType === 'night' ? 'day' : 'night';
+  const cur = resolveActiveSleepTimerKind(store.appState.timers.sleep, store.appState) === 'night' ? 'day' : 'night';
   store.appState.timers.sleep.sleepType = cur;
+  store.appState.timers.sleep.sleepTypeManual = true;
   store.appState.timers.sleep.updatedAt = Math.max(Date.now(), (Number(store.appState.timers.sleep.updatedAt) || 0) + 1);
   renderJournalTimersUI();
   if (store.appState.timers.sleep.active) renderJournalLogsList();
@@ -492,6 +514,7 @@ export function toggleTimer(kind) {
     let autoAwake = null;
     if (kind === 'sleep') {
       timer.sleepType = detectSleepTypeByHour(now);
+      timer.sleepTypeManual = false;
       autoAwake = maybeAutoInsertAwakeGapBeforeSleep(now);
       if (autoAwake) {
         store.appState.journalLogs.sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
@@ -557,13 +580,16 @@ export function toggleTimer(kind) {
       if (firstBreastSaved) newFeedEntry.firstBreast = firstBreastSaved;
       store.appState.journalLogs.unshift(newFeedEntry);
     } else if (kind === 'sleep') {
-      const sType = timer.sleepType || detectSleepTypeByHour(startTs);
+      const sType = resolveActiveSleepTimerKind(timer, store.appState);
+      const isManualSleep = Boolean(timer.sleepTypeManual);
       const sLabel = sType === 'night' ? 'Ночной сон' : 'Дневной сон';
       const newSleepId = generateEntityId('log');
+      timer.sleepTypeManual = false;
       store.appState.journalLogs.unshift({
         id: newSleepId,
         type: 'sleep',
         sleepType: sType,
+        sleepTypeManual: isManualSleep,
         title: `${sLabel} (${formatMinutesHuman(durationMin)})`,
         startTime: startTs,
         endTime: now,
@@ -680,6 +706,12 @@ function syncManualLogOptionsForMode({ allowBreastOptions = false, allowPumpingO
       subSel.value = showBreast ? 'left' : 'bottle';
     }
   }
+
+  const sleepAutoOpt = document.getElementById('manual-log-sleeptype-auto-opt');
+  if (sleepAutoOpt) {
+    const win = getNightSleepWindow(store.appState);
+    sleepAutoOpt.textContent = `Определить автоматически (${win.label} — ночной)`;
+  }
 }
 
 export function openManualLogModal() {
@@ -772,7 +804,7 @@ export function openEditJournalLogModal(logId) {
   if (typeSel) typeSel.value = log.type || 'feeding';
   if (subSel) subSel.value = log.subtype || (isBreastfeedingEnded(store.appState) && !isHistoricalBreast ? 'bottle' : 'general');
   if (firstBreastSel) firstBreastSel.value = log.firstBreast === 'right' ? 'right' : 'left';
-  if (sleepSel) sleepSel.value = log.sleepType || 'auto';
+  if (sleepSel) sleepSel.value = isSleepLogManuallyTyped(log) ? (log.sleepType || 'auto') : 'auto';
   if (pumpLeftInp) pumpLeftInp.value = log.leftMl ? String(log.leftMl) : '';
   if (pumpRightInp) pumpRightInp.value = log.rightMl ? String(log.rightMl) : '';
   if (liveChk) liveChk.checked = false;
@@ -971,6 +1003,7 @@ export function saveManualLog(e) {
           timer.firstBreast = firstBreast;
         }
       } else if (timerKey === 'sleep') {
+        timer.sleepTypeManual = sleepTypeChoice !== 'auto';
         timer.sleepType = sleepTypeChoice === 'auto' ? detectSleepTypeByHour(startTime) : sleepTypeChoice;
         autoAwakeLive = maybeAutoInsertAwakeGapBeforeSleep(startTime);
         if (autoAwakeLive) {
@@ -1002,6 +1035,7 @@ export function saveManualLog(e) {
   }
 
   const durationMin = endVal ? Math.max(0, Math.round((endTime - startTime) / 60000)) : rawDur;
+  const resolvedSleepTypeManual = type === 'sleep' ? (sleepTypeChoice !== 'auto') : undefined;
   const resolvedSleepType = type === 'sleep'
     ? (sleepTypeChoice === 'auto' ? detectSleepTypeByHour(startTime) : sleepTypeChoice)
     : undefined;
@@ -1072,6 +1106,7 @@ export function saveManualLog(e) {
         type,
         subtype: type === 'feeding' ? subtype : (type === 'feeding_solids' ? 'solids' : undefined),
         sleepType: resolvedSleepType,
+        ...(type === 'sleep' ? { sleepTypeManual: Boolean(resolvedSleepTypeManual) } : {}),
         title,
         startTime,
         endTime,
@@ -1080,6 +1115,9 @@ export function saveManualLog(e) {
         autoGenerated: type === 'awake' ? false : prevLog.autoGenerated,
         updatedAt: Date.now()
       };
+      if (type !== 'sleep') {
+        delete updatedLog.sleepTypeManual;
+      }
       if (type === 'feeding' && subtype === 'both') {
         updatedLog.firstBreast = firstBreast;
       } else {
@@ -1096,6 +1134,7 @@ export function saveManualLog(e) {
       type,
       subtype: type === 'feeding' ? subtype : (type === 'feeding_solids' ? 'solids' : undefined),
       sleepType: resolvedSleepType,
+      ...(type === 'sleep' ? { sleepTypeManual: Boolean(resolvedSleepTypeManual) } : {}),
       title,
       startTime,
       endTime,
@@ -1353,11 +1392,13 @@ export function renderJournalTimersUI() {
   }
 
   const sleepBadge = document.getElementById('sleep-type-badge');
+  const nightWin = getNightSleepWindow(appState);
   const autoSleepType = appState.timers?.sleep?.active
-    ? (appState.timers.sleep.sleepType || 'day')
-    : detectSleepTypeByHour(Date.now());
+    ? resolveActiveSleepTimerKind(appState.timers.sleep, appState)
+    : detectSleepTypeByHour(Date.now(), appState);
   if (sleepBadge) {
     sleepBadge.textContent = autoSleepType === 'night' ? 'Ночной сон' : 'Дневной сон';
+    sleepBadge.title = `Определяется автоматически по настройкам ночи (${nightWin.label} — ночной, ${nightWin.dayLabel} — дневной)`;
   }
 
   const btnFeed = document.getElementById('btn-toggle-feeding');
@@ -1421,12 +1462,16 @@ function computeTodayRhythmRecommendations(appState, now, todayStart, todayEnd) 
   const norms = getAgeSleepAndFeedNorms();
   const age = calculateBabyAge(appState.babyDob);
   const months = age.monthsFloat;
+  const win = getNightSleepWindow(appState);
+  const isCustomNightWin = win.startMin !== DEFAULT_NIGHT_SLEEP_START_MIN || win.endMin !== DEFAULT_NIGHT_SLEEP_END_MIN;
   const allLogs = [...(appState.journalLogs || [])].sort((a, b) => (a.startTime || 0) - (b.startTime || 0));
 
   // Возрастные базовые параметры фаз сна
   const defaultNapMin = months < 3 ? 70 : months < 6 ? 80 : months < 14 ? 90 : months < 24 ? 105 : 90;
   const sleepCycleMin = months < 4 ? 45 : 50;
-  const defaultNightHour = months < 3 ? 21 : months < 14 ? 20 : months < 24 ? 20.5 : 21;
+  const defaultNightHour = isCustomNightWin
+    ? (win.startMin / 60)
+    : (months < 3 ? 21 : months < 14 ? 20 : months < 24 ? 20.5 : 21);
   const maxDayNaps = months < 3 ? 5 : months < 6 ? 4 : months < 9 ? 3 : months < 14 ? 2 : 1;
 
   // Адаптируем длительность дневного сна, окно бодрствования и интервал кормлений под реальный ритм ребёнка за последние 7 дней
@@ -1437,25 +1482,32 @@ function computeTodayRhythmRecommendations(appState, now, todayStart, todayEnd) 
 
   const dayNapDurs = [];
   const wakeGapDurs = [];
-  const nightStartHours = [];
+  const nightStartNoonMins = [];
+  const toNoonOffsetMin = (minOfDay) => (minOfDay >= 12 * 60 ? minOfDay - 12 * 60 : minOfDay + 12 * 60);
+  const winStartNoon = toNoonOffsetMin(win.startMin);
 
   for (let i = 0; i < recentSleeps.length; i++) {
     const cur = recentSleeps[i];
     const { start: s, end: e } = getLogTimeBounds(cur);
     const durMin = Math.round((e - s) / 60000);
-    const h = new Date(s).getHours() + new Date(s).getMinutes() / 60;
-    const isNight = cur.sleepType === 'night' || (cur.sleepType !== 'day' && (h >= 19 || h < 7));
+    const d = new Date(s);
+    const sMinOfDay = d.getHours() * 60 + d.getMinutes();
+    const sNoonMin = toNoonOffsetMin(sMinOfDay);
+    const isNight = resolveSleepLogKind(cur, s, e, appState) === 'night';
 
     if (!isNight && durMin >= 20 && durMin <= 180) {
       dayNapDurs.push(durMin);
     }
-    if (isNight && h >= 18.5 && h <= 23.5) {
-      nightStartHours.push(h);
+    if (isNight && sNoonMin >= Math.max(0, winStartNoon - 90) && sNoonMin <= winStartNoon + 180) {
+      nightStartNoonMins.push(sNoonMin);
     }
     if (i > 0) {
-      const prevEnd = getLogTimeBounds(recentSleeps[i - 1]).end;
-      const gapMin = Math.round((s - prevEnd) / 60000);
-      if (gapMin >= 25 && gapMin <= Math.max(norms.wakeWindowMin * 1.6, 480) && h >= 7 && h <= 22.5) {
+      const prevSleep = recentSleeps[i - 1];
+      const prevBounds = getLogTimeBounds(prevSleep);
+      const prevWasNight = resolveSleepLogKind(prevSleep, prevBounds.start, prevBounds.end, appState) === 'night';
+      const gapMin = Math.round((s - prevBounds.end) / 60000);
+      const isNightMiddleWake = prevWasNight && isNight && gapMin < 240;
+      if (!isNightMiddleWake && gapMin >= 25 && gapMin <= Math.max(norms.wakeWindowMin * 1.6, 480)) {
         wakeGapDurs.push(gapMin);
       }
     }
@@ -1481,18 +1533,24 @@ function computeTodayRhythmRecommendations(appState, now, todayStart, todayEnd) 
   const effectiveFeedIntervalMin = feedGaps.length >= 3
     ? Math.round(Math.max(norms.feedIntervalMin * 0.75, Math.min(norms.feedIntervalMin * 1.25, norms.feedIntervalMin * 0.6 + avg(feedGaps) * 0.4)))
     : norms.feedIntervalMin;
-  const nightStartHour = nightStartHours.length >= 2
-    ? Math.max(19, Math.min(22.5, defaultNightHour * 0.5 + avg(nightStartHours) * 0.5))
-    : defaultNightHour;
-  const nightTargetTs = todayStart + Math.round(nightStartHour * 60) * 60000;
+
+  const baseNightNoonMin = toNoonOffsetMin(Math.round(defaultNightHour * 60));
+  const targetNightNoonMin = nightStartNoonMins.length >= 2
+    ? Math.max(Math.max(0, winStartNoon - 60), Math.min(winStartNoon + 150, Math.round(baseNightNoonMin * 0.55 + avg(nightStartNoonMins) * 0.45)))
+    : baseNightNoonMin;
+  const targetClockMin = (targetNightNoonMin + 12 * 60) % 1440;
+  let nightTargetTs = todayStart + targetClockMin * 60000;
+  // Если ночное укладывание настроено после полуночи (например 00:30), относим его к концу текущих суток
+  if (win.startMin < 12 * 60 && targetClockMin < 12 * 60) {
+    nightTargetTs = todayEnd - 15 * 60000;
+  }
 
   // Сколько дневных снов уже было сегодня
   const todayDayNapsCount = allLogs.filter(l => {
     if (l.type !== 'sleep') return false;
     const { start: s, end: e } = getLogTimeBounds(l);
     if (s < todayStart || s >= todayEnd) return false;
-    const h = new Date(s).getHours();
-    const isNight = l.sleepType === 'night' || (l.sleepType !== 'day' && (h >= 19 || h < 7));
+    const isNight = resolveSleepLogKind(l, s, e, appState) === 'night';
     return !isNight && (e - s) >= 15 * 60000;
   }).length;
 
@@ -1514,10 +1572,13 @@ function computeTodayRhythmRecommendations(appState, now, todayStart, todayEnd) 
   let shortNapUsed = false;
 
   if (sleepActive) {
-    const startH = new Date(sleepTimer.startTime).getHours();
-    const isNightActive = sleepTimer.sleepType === 'night' || (sleepTimer.sleepType !== 'day' && (startH >= 19 || startH < 7));
+    const isNightActive = resolveActiveSleepTimerKind(sleepTimer, appState) === 'night';
     if (isNightActive) {
-      const morningTarget = todayStart + 7 * 3600000;
+      const todayEndClockTarget = todayStart + win.endMin * 60000;
+      const nextDayEndClockTarget = todayStart + (1440 + win.endMin) * 60000;
+      const morningTarget = now < todayEndClockTarget
+        ? todayEndClockTarget
+        : Math.min(todayEnd, nextDayEndClockTarget);
       activeSleepExpectedWake = now < morningTarget ? morningTarget : Math.min(todayEnd, now + sleepCycleMin * 60000);
     } else {
       const elapsedMin = Math.max(0, Math.round((now - sleepTimer.startTime) / 60000));
@@ -1534,8 +1595,7 @@ function computeTodayRhythmRecommendations(appState, now, todayStart, todayEnd) 
   } else if (lastSleep) {
     const { start: ls, end: le } = getLogTimeBounds(lastSleep);
     const lastDurMin = Math.round((le - ls) / 60000);
-    const lsHour = new Date(ls).getHours();
-    const wasDayNap = lastSleep.sleepType === 'day' || (lastSleep.sleepType !== 'night' && lsHour >= 7 && lsHour < 19);
+    const wasDayNap = resolveSleepLogKind(lastSleep, ls, le, appState) === 'day';
 
     let firstWakeWindow = baseWakeWindowMin;
     if (wasDayNap && lastDurMin > 0 && lastDurMin < norms.shortNapThresholdMin) {
@@ -1564,13 +1624,12 @@ function computeTodayRhythmRecommendations(appState, now, todayStart, todayEnd) 
   }
 
   let cursor = nextSleepStart;
-  let projectedDayNaps = todayDayNapsCount + (sleepActive && new Date(sleepTimer.startTime).getHours() >= 7 && new Date(sleepTimer.startTime).getHours() < 19 ? 1 : 0);
+  let projectedDayNaps = todayDayNapsCount + (sleepActive && resolveActiveSleepTimerKind(sleepTimer, appState) === 'day' ? 1 : 0);
 
   let guard = 0;
   while (cursor && cursor < todayEnd - 15 * 60000 && guard < 6) {
     guard++;
-    const cursorHour = (cursor - todayStart) / 3600000;
-    const isNightWindow = cursor >= nightTargetTs - 45 * 60000 || cursorHour >= 19.5 || projectedDayNaps >= maxDayNaps;
+    const isNightWindow = cursor >= nightTargetTs - 45 * 60000 || projectedDayNaps >= maxDayNaps;
 
     if (isNightWindow) {
       const nightStart = Math.max(cursor, projectedDayNaps >= maxDayNaps ? Math.max(cursor, nightTargetTs - 30 * 60000) : cursor);
@@ -1582,7 +1641,9 @@ function computeTodayRhythmRecommendations(appState, now, todayStart, todayEnd) 
           start: nightStart,
           end: todayEnd,
           label: 'Рекомендуемый ночной сон',
-          detail: `укладывание ~${formatClockHHMM(nightStart)} по режиму возраста`
+          detail: isCustomNightWin
+            ? `укладывание ~${formatClockHHMM(nightStart)} (ночной режим с ${win.startClock})`
+            : `укладывание ~${formatClockHHMM(nightStart)} по режиму возраста`
         });
       }
       break;
@@ -1716,15 +1777,17 @@ function buildDayEventsForBounds(appState, dayStart, dayEnd, isToday = false, no
         durMs,
         isLive: false,
         isDerivedAwake: false,
-        autoGenerated: Boolean(log.autoGenerated)
+        autoGenerated: Boolean(log.autoGenerated),
+        sleepTypeManual: log.type === 'sleep' ? isSleepLogManuallyTyped(log) : false
       });
     }
   });
 
   let anyTimerActive = false;
   if (appState.timers) {
+    const activeSleepKind = resolveActiveSleepTimerKind(appState.timers.sleep, appState);
     const liveDefs = [
-      { key: 'sleep', type: 'sleep', label: appState.timers.sleep?.sleepType === 'night' ? 'Ночной сон (идёт)' : 'Дневной сон (идёт)' },
+      { key: 'sleep', type: 'sleep', label: activeSleepKind === 'night' ? 'Ночной сон (идёт)' : 'Дневной сон (идёт)' },
       { key: 'feeding', type: 'feeding', label: 'Кормление (идёт)' },
       { key: 'walk', type: 'walk', label: 'Прогулка (идёт)' }
     ];
@@ -1739,7 +1802,8 @@ function buildDayEventsForBounds(appState, dayStart, dayEnd, isToday = false, no
             id: '',
             type: def.type,
             subtype: def.key === 'feeding' ? (tm.subtype || '') : '',
-            sleepType: def.key === 'sleep' ? (tm.sleepType || '') : '',
+            sleepType: def.key === 'sleep' ? activeSleepKind : '',
+            sleepTypeManual: def.key === 'sleep' ? Boolean(tm.sleepTypeManual) : false,
             author: '',
             amountMl: 0,
             title: def.label,
@@ -1863,8 +1927,10 @@ export function computeDaySummaryMetrics(appState, dayStart, dayEnd, isToday = f
   const sleepMin = Math.round(sleepMergedMs / 60000);
   const sleepItems = sleepRawItems.map(ev => ({
     id: ev.id,
+    type: 'sleep',
     title: ev.title,
     sleepType: ev.sleepType || '',
+    sleepTypeManual: Boolean(ev.sleepTypeManual),
     start: ev.start,
     end: ev.end,
     origStart: ev.origStart,
@@ -2399,7 +2465,8 @@ export function computeRhythmDayDetailStats(appState, dateIso, now = Date.now())
   const norms = getAgeSleepAndFeedNorms();
   const ageInfo = calculateBabyAge(appState?.babyDob);
 
-  // Разделяем сон на дневной и ночной
+  // Разделяем сон на дневной и ночной согласно настроенному периоду ночного сна
+  const win = getNightSleepWindow(appState);
   let daySleepMin = 0;
   let nightSleepMin = 0;
   let dayNapCount = 0;
@@ -2410,28 +2477,26 @@ export function computeRhythmDayDetailStats(appState, dateIso, now = Date.now())
 
   for (const s of summary.sleepItems) {
     if (s.durMin > longestSleepMin) longestSleepMin = s.durMin;
-    const origDurMin = Math.round(((s.origEnd || s.end) - (s.origStart || s.start)) / 60000);
-    const stDate = new Date(s.origStart || s.start);
-    const stMin = stDate.getHours() * 60 + stDate.getMinutes();
-    const isNight = s.sleepType === 'night' || (
-      s.sleepType !== 'day' && (stMin >= 19 * 60 + 30 || stMin < 6 * 60 + 30 || origDurMin >= 180)
-    );
+    const isNight = resolveSleepLogKind(s, s.origStart || s.start, s.origEnd || s.end, appState) === 'night';
     if (isNight) {
       nightSleepMin += s.durMin;
       nightSleepCount += 1;
-      // Утреннее пробуждение — окончание ночного сна между 04:30 и 11:30
+      // Утреннее пробуждение — окончание ночного сна в окне вокруг настроенного подъёма
       if (!s.isLive && s.end > dayStart && s.end < dayEnd) {
         const endDate = new Date(s.end);
         const endMin = endDate.getHours() * 60 + endDate.getMinutes();
-        if (endMin >= 4 * 60 + 30 && endMin <= 11 * 60 + 30) {
+        const wakeFrom = Math.max(0, win.endMin - 180);
+        const wakeTo = Math.min(1439, win.endMin + 240);
+        if (endMin >= wakeFrom && endMin <= wakeTo) {
           if (!morningWakeTs || s.end > morningWakeTs) morningWakeTs = s.end;
         }
       }
-      // Вечернее укладывание — старт ночного сна между 18:00 и 23:59
+      // Вечернее укладывание — старт ночного сна около настроенного начала ночи
       if (s.start >= dayStart && s.start < dayEnd) {
         const curStDate = new Date(s.start);
         const curStMin = curStDate.getHours() * 60 + curStDate.getMinutes();
-        if (curStMin >= 18 * 60) {
+        const bedFrom = win.startMin >= 12 * 60 ? Math.max(12 * 60, win.startMin - 120) : win.startMin;
+        if (curStMin >= bedFrom) {
           if (!eveningBedtimeTs || s.start < eveningBedtimeTs) eveningBedtimeTs = s.start;
         }
       }
@@ -3011,6 +3076,13 @@ function renderRhythmDayDetailModal({ autoScrollTimeline = false } = {}) {
 // Расчёт недельного дайджеста и трендов режима (текущие 7 дней vs предыдущие 7 дней)
 export function computeWeeklyDigestMetrics(appState, now = Date.now()) {
   const norms = getAgeSleepAndFeedNorms();
+  const win = getNightSleepWindow(appState);
+  const toNoonOffsetMin = (minOfDay) => (minOfDay >= 12 * 60 ? minOfDay - 12 * 60 : minOfDay + 12 * 60);
+  const winStartNoon = toNoonOffsetMin(win.startMin);
+  const bedSearchMinNoon = Math.max(0, winStartNoon - 90);
+  const bedSearchMaxNoon = Math.min(1440 - 90, winStartNoon + 240);
+  const bedSearchWindowLabel = `${formatClockMinutes(bedSearchMinNoon + 12 * 60)}–${formatClockMinutes(bedSearchMaxNoon + 12 * 60)}`;
+
   const allLogs = [...(appState?.journalLogs || [])].sort((a, b) => (a.startTime || 0) - (b.startTime || 0));
   const sleepLogs = allLogs.filter(l => l.type === 'sleep');
 
@@ -3058,7 +3130,7 @@ export function computeWeeklyDigestMetrics(appState, now = Date.now()) {
       });
     }
 
-    // Собираем укладывания на ночь (18:00–01:30) и дневные окна бодрствования внутри периода
+    // Собираем укладывания на ночь вокруг настроенного времени начала ночного сна и дневные окна бодрствования
     const periodSleeps = sleepLogs.filter(s => {
       const st = s.startTime || 0;
       return st >= periodStart && st < periodEnd;
@@ -3071,38 +3143,42 @@ export function computeWeeklyDigestMetrics(appState, now = Date.now()) {
       const durMin = Math.round((end - start) / 60000);
       const d = new Date(start);
       const hm = d.getHours() * 60 + d.getMinutes();
+      const unwrapped = toNoonOffsetMin(hm);
+      const curKind = resolveSleepLogKind(cur, start, end, appState);
 
-      // Ночное укладывание: старт с 18:00 до 01:30, и сон (или отмеченный ночным) >= 60 мин
-      const isEveningWindow = hm >= 18 * 60 || hm <= 90;
-      const isNightCandidate = cur.sleepType === 'night' || (cur.sleepType !== 'day' && isEveningWindow && durMin >= 60);
-      if (isEveningWindow && isNightCandidate) {
-        // Относим к календарной дате вечера (для 00:00–01:30 берём предыдущий день)
+      const isEveningWindow = unwrapped >= bedSearchMinNoon && unwrapped <= bedSearchMaxNoon;
+      const isNightCandidate = isEveningWindow && (
+        curKind === 'night' || (cur.sleepType !== 'day' && !isSleepLogManuallyTyped(cur) && durMin >= 60 && unwrapped >= winStartNoon - 60)
+      );
+      if (isNightCandidate) {
+        // Относим к календарной дате вечера (для времени после полуночи берём предыдущий день)
         const nightDate = new Date(start);
-        if (hm <= 90) nightDate.setDate(nightDate.getDate() - 1);
+        if (hm < 12 * 60) nightDate.setDate(nightDate.getDate() - 1);
         nightDate.setHours(0, 0, 0, 0);
         const dayKey = `${nightDate.getFullYear()}-${nightDate.getMonth()}-${nightDate.getDate()}`;
-        const unwrapped = hm >= 12 * 60 ? hm - 12 * 60 : hm + 12 * 60;
-        // Берём самое первое укладывание на ночь в этот вечер
         const existing = nightBedByDay.get(dayKey);
         if (!existing || unwrapped < existing.unwrapped) {
           nightBedByDay.set(dayKey, {
             eveningTs: nightDate.getTime(),
             start,
             durMin,
-            sleepType: cur.sleepType || 'auto',
+            sleepType: curKind,
             unwrapped
           });
         }
       }
 
       if (i > 0) {
-        const prevEnd = getLogTimeBounds(periodSleeps[i - 1]).end;
-        const gapMin = Math.round((start - prevEnd) / 60000);
-        const startHour = d.getHours() + d.getMinutes() / 60;
-        if (gapMin >= 20 && gapMin <= 540 && startHour >= 7 && startHour <= 22.5) {
+        const prevSleep = periodSleeps[i - 1];
+        const prevBounds = getLogTimeBounds(prevSleep);
+        const prevKind = resolveSleepLogKind(prevSleep, prevBounds.start, prevBounds.end, appState);
+        const gapMin = Math.round((start - prevBounds.end) / 60000);
+        const isNightMiddleWake = prevKind === 'night' && curKind === 'night' && gapMin < 240;
+        const inDayOrBedtimeTransition = !isTimestampInNightWindow(start, win) || (unwrapped >= Math.max(0, winStartNoon - 60) && unwrapped <= winStartNoon + 120);
+        if (!isNightMiddleWake && gapMin >= 20 && gapMin <= 540 && inDayOrBedtimeTransition) {
           wakeWindowMins.push(gapMin);
           wakeEntries.push({
-            prevEnd,
+            prevEnd: prevBounds.end,
             start,
             gapMin
           });
@@ -3170,11 +3246,15 @@ export function computeWeeklyDigestMetrics(appState, now = Date.now()) {
     ? current.avgBedUnwrapped - previous.avgBedUnwrapped
     : null;
 
+  const bedtimeTargetDiffMin = current.avgBedUnwrapped !== null
+    ? current.avgBedUnwrapped - winStartNoon
+    : null;
+
   const wakeDeltaFromNormMin = current.avgWakeMin !== null
     ? current.avgWakeMin - norms.wakeWindowMin
     : null;
 
-  // Умная подсказка, если режим начал смещаться
+  // Умная подсказка, если режим начал смещаться или отклоняется от заданного ночного режима
   const hints = [];
   if (bedtimeDriftMin !== null && bedtimeDriftMin >= 25) {
     hints.push({
@@ -3185,6 +3265,13 @@ export function computeWeeklyDigestMetrics(appState, now = Date.now()) {
     hints.push({
       tone: 'emerald',
       text: `Укладывание на ночь стало раньше на ${Math.abs(bedtimeDriftMin)} мин — отличный шаг к более спокойному ночному сну.`
+    });
+  } else if (bedtimeTargetDiffMin !== null && Math.abs(bedtimeTargetDiffMin) >= 40) {
+    hints.push({
+      tone: 'amber',
+      text: bedtimeTargetDiffMin > 0
+        ? `Средний отбой (~${formatUnwrappedHHMM(current.avgBedUnwrapped)}) на ${bedtimeTargetDiffMin} мин позже вашего ночного ориентира (${win.startClock}) — попробуйте начинать вечернее укладывание чуть раньше или скорректируйте ночной период в профиле.`
+        : `Средний отбой (~${formatUnwrappedHHMM(current.avgBedUnwrapped)}) на ${Math.abs(bedtimeTargetDiffMin)} мин раньше настроенного периода ночи (${win.startClock}).`
     });
   }
 
@@ -3223,6 +3310,8 @@ export function computeWeeklyDigestMetrics(appState, now = Date.now()) {
 
   return {
     norms,
+    nightWindow: win,
+    bedSearchWindowLabel,
     includesToday,
     current,
     previous,
@@ -3230,6 +3319,7 @@ export function computeWeeklyDigestMetrics(appState, now = Date.now()) {
     prevBedtimeStr: formatUnwrappedHHMM(previous.avgBedUnwrapped),
     sleepDeltaMin,
     bedtimeDriftMin,
+    bedtimeTargetDiffMin,
     wakeDeltaFromNormMin,
     topHint: hints[0] || null
   };
@@ -3353,7 +3443,7 @@ function renderWeeklyDigestDetailModal(metric = 'sleep') {
             <span class="font-bold tabular-nums shrink-0">${formatClockHHMM(item.start)}</span>
           </div>
         `).join('')
-      : `<div class="py-3 px-3 rounded-xl bg-warmgray/50 dark:bg-slate-800/50 text-xs text-slate-400 text-center">За эти 7 дней не найдено вечерних укладываний в окне 18:00–01:30.</div>`;
+      : `<div class="py-3 px-3 rounded-xl bg-warmgray/50 dark:bg-slate-800/50 text-xs text-slate-400 text-center">За эти 7 дней не найдено вечерних укладываний в окне ${escapeHtml(d.bedSearchWindowLabel)}.</div>`;
 
     contentHtml = `
       <div class="p-3.5 rounded-2xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-800/60 flex items-center justify-between gap-3">
@@ -3363,6 +3453,7 @@ function renderWeeklyDigestDetailModal(metric = 'sleep') {
         </div>
         <div class="text-right text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5">
           <div>Стабильность: <span class="font-bold">${escapeHtml(spreadText)}</span></div>
+          <div>Ночь по настройкам: <span class="font-bold">${escapeHtml(d.nightWindow.label)}</span></div>
           ${d.previous.bedtimeSamples >= 2 && d.prevBedtimeStr !== '—' ? `<div>Прошлая неделя: <span class="font-bold">~${d.prevBedtimeStr}</span></div>` : '<div>Прошлая неделя: мало данных</div>'}
         </div>
       </div>
@@ -3377,7 +3468,7 @@ function renderWeeklyDigestDetailModal(metric = 'sleep') {
       <div class="space-y-2">
         <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Откуда складывается расчёт</h4>
         <div class="p-3 rounded-2xl bg-warmgray/60 dark:bg-slate-800/60 border border-stone-200/70 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
-          <div>• В каждом вечере за период (с <strong>18:00 до 01:30</strong>) ищется первый сон, отмеченный как «Ночной» или длящийся от <strong>60 минут</strong> (если он не помечен как «Дневной»).</div>
+          <div>• В каждом вечере вокруг вашего начала ночи (окно <strong>${escapeHtml(d.bedSearchWindowLabel)}</strong>, при режиме <strong>${escapeHtml(d.nightWindow.label)}</strong>) ищется первый сон, отмеченный или автоматически определённый как «Ночной» (или длящийся от <strong>60 минут</strong>).</div>
           <div>• Среднее время считается по найденным вечерам (${d.current.bedtimeSamples}), а разброс «± мин» — это среднее отклонение каждого вечера от среднего времени отбоя.</div>
         </div>
         <div class="space-y-1.5">
@@ -3425,7 +3516,7 @@ function renderWeeklyDigestDetailModal(metric = 'sleep') {
       <div class="space-y-2">
         <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Откуда складывается расчёт</h4>
         <div class="p-3 rounded-2xl bg-warmgray/60 dark:bg-slate-800/60 border border-stone-200/70 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 space-y-1.5 leading-relaxed">
-          <div>• Берутся промежутки между окончанием одного сна и началом следующего сна, если следующий сон начался днём/вечером (с <strong>07:00 до 22:30</strong>).</div>
+          <div>• Берутся промежутки между окончанием одного сна и началом следующего сна в дневное время по вашему режиму (<strong>${escapeHtml(d.nightWindow.dayLabel)}</strong>) и при переходе к ночному сну.</div>
           <div>• Учитываются интервалы от <strong>20 минут до 9 часов</strong>, чтобы ночные пробуждения и случайные короткие паузы не искажали среднее значение.</div>
         </div>
         <div class="space-y-1.5">
@@ -3734,14 +3825,27 @@ function renderJournalMetricDetailModal(metric = 'awake', dateIso = '') {
          </div>`
       : '';
 
+    const sleepWin = getNightSleepWindow(store.appState);
+    let sleepDayMin = 0;
+    let sleepNightMin = 0;
+    for (const sItem of summary.sleepItems) {
+      if (resolveSleepLogKind(sItem, sItem.origStart || sItem.start, sItem.origEnd || sItem.end, store.appState) === 'night') {
+        sleepNightMin += sItem.durMin;
+      } else {
+        sleepDayMin += sItem.durMin;
+      }
+    }
+
     contentHtml = `
       <div class="p-3.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/60 flex items-center justify-between gap-3">
         <div>
           <div class="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">Всего сна за сутки</div>
           <div class="font-display font-extrabold text-2xl text-slate-900 dark:text-slate-100 tabular-nums">${sleepTotalStr}</div>
+          <div class="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums">Днём: <strong>${formatMinutesHuman(sleepDayMin)}</strong> • Ночью: <strong>${formatMinutesHuman(sleepNightMin)}</strong></div>
         </div>
         <div class="text-right text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5">
           <div>Ориентир (${escapeHtml(ageInfo.humanText)}): <span class="font-bold">${escapeHtml(norms.dailySleepLabel)}</span></div>
+          <div>Ночной период: <span class="font-bold">${escapeHtml(sleepWin.label)}</span></div>
           <div>Эпизодов сна: <span class="font-bold">${summary.sleepItems.length}</span></div>
         </div>
       </div>
@@ -3975,7 +4079,7 @@ function collectActiveJournalTimers(appState, todayStartMs, now = Date.now()) {
     items.push({
       kind: 'sleep',
       startTime: timers.sleep.startTime,
-      title: timers.sleep.sleepType === 'night' ? 'Ночной сон' : 'Дневной сон',
+      title: resolveActiveSleepTimerKind(timers.sleep, appState) === 'night' ? 'Ночной сон' : 'Дневной сон',
       dotColor: 'bg-indigo-500',
       rowBg: 'bg-indigo-50/70 dark:bg-indigo-950/25 border border-indigo-200/70 dark:border-indigo-800/40',
       accentText: 'text-indigo-600 dark:text-indigo-300',
