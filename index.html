@@ -857,31 +857,31 @@
           </div>
         </div>
 
-        <div class="rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/60 p-3.5 space-y-2.5">
-          <div class="flex items-center justify-between gap-2">
+        <div class="rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/60 p-3 sm:p-3.5 space-y-2.5 overflow-hidden">
+          <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <div class="text-xs font-bold text-slate-800 dark:text-slate-100">Период ночного сна</div>
-            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/70 text-indigo-700 dark:text-indigo-200">Режим и статистика</span>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/70 text-indigo-700 dark:text-indigo-200 whitespace-nowrap shrink-0">Режим и статистика</span>
           </div>
           <div class="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
             Задайте границы ночи — статистика дневного/ночного сна, прогноз ритма и советы по сну автоматически пересчитаются.
           </div>
-          <div class="grid grid-cols-2 gap-2.5">
+          <div class="grid grid-cols-2 gap-2 sm:gap-2.5">
             <div class="min-w-0">
               <label for="profile-night-start-input" class="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">Начало ночи</label>
-              <input type="time" id="profile-night-start-input" oninput="updateProfileNightSleepPreview()" onchange="updateProfileNightSleepPreview()" class="w-full min-w-0 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+              <input type="time" id="profile-night-start-input" oninput="updateProfileNightSleepPreview()" onchange="updateProfileNightSleepPreview()" class="block w-full max-w-full min-w-0 px-2.5 sm:px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-400" />
             </div>
             <div class="min-w-0">
               <label for="profile-night-end-input" class="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">Подъём утром</label>
-              <input type="time" id="profile-night-end-input" oninput="updateProfileNightSleepPreview()" onchange="updateProfileNightSleepPreview()" class="w-full min-w-0 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+              <input type="time" id="profile-night-end-input" oninput="updateProfileNightSleepPreview()" onchange="updateProfileNightSleepPreview()" class="block w-full max-w-full min-w-0 px-2.5 sm:px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-400" />
             </div>
           </div>
-          <div id="profile-night-sleep-preview" class="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 tabular-nums">
+          <div id="profile-night-sleep-preview" class="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 tabular-nums leading-snug">
             Ночь: 19:00–07:00 (12 ч) · День: 07:00–19:00
           </div>
-          <div class="grid grid-cols-3 gap-1.5">
-            <button type="button" data-night-preset="19:00-07:00" onclick="applyProfileNightSleepPreset('19:00', '07:00')" class="profile-night-preset-btn py-1.5 px-2 rounded-xl border border-stone-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold tabular-nums transition">19:00–07:00</button>
-            <button type="button" data-night-preset="20:00-08:00" onclick="applyProfileNightSleepPreset('20:00', '08:00')" class="profile-night-preset-btn py-1.5 px-2 rounded-xl border border-stone-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold tabular-nums transition">20:00–08:00</button>
-            <button type="button" data-night-preset="21:00-09:00" onclick="applyProfileNightSleepPreset('21:00', '09:00')" class="profile-night-preset-btn py-1.5 px-2 rounded-xl border border-stone-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold tabular-nums transition">21:00–09:00</button>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" data-night-preset="19:00-07:00" onclick="applyProfileNightSleepPreset('19:00', '07:00')" class="profile-night-preset-btn flex-1 min-w-[92px] whitespace-nowrap py-2 sm:py-1.5 px-2 rounded-xl border border-stone-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold tabular-nums text-center transition">19:00–07:00</button>
+            <button type="button" data-night-preset="20:00-08:00" onclick="applyProfileNightSleepPreset('20:00', '08:00')" class="profile-night-preset-btn flex-1 min-w-[92px] whitespace-nowrap py-2 sm:py-1.5 px-2 rounded-xl border border-stone-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold tabular-nums text-center transition">20:00–08:00</button>
+            <button type="button" data-night-preset="21:00-09:00" onclick="applyProfileNightSleepPreset('21:00', '09:00')" class="profile-night-preset-btn flex-1 min-w-[92px] whitespace-nowrap py-2 sm:py-1.5 px-2 rounded-xl border border-stone-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold tabular-nums text-center transition">21:00–09:00</button>
           </div>
         </div>
 

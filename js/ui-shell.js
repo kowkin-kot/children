@@ -1301,8 +1301,8 @@ export function updateProfileNightSleepPreview() {
   document.querySelectorAll('.profile-night-preset-btn').forEach(btn => {
     const active = btn.getAttribute('data-night-preset') === key;
     btn.className = active
-      ? 'profile-night-preset-btn py-1.5 px-2 rounded-xl border border-indigo-400 bg-indigo-500 text-white text-[11px] font-bold tabular-nums shadow-2xs transition'
-      : 'profile-night-preset-btn py-1.5 px-2 rounded-xl border border-stone-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold tabular-nums transition';
+      ? 'profile-night-preset-btn flex-1 min-w-[92px] whitespace-nowrap py-2 sm:py-1.5 px-2 rounded-xl border border-indigo-400 bg-indigo-500 text-white text-[11px] font-bold tabular-nums text-center shadow-2xs transition'
+      : 'profile-night-preset-btn flex-1 min-w-[92px] whitespace-nowrap py-2 sm:py-1.5 px-2 rounded-xl border border-stone-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold tabular-nums text-center transition';
   });
 }
 
