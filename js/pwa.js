@@ -845,9 +845,10 @@ export function initPwaListeners() {
     renderPwaInstallUI();
   });
 
-  window.addEventListener('online', () => {
+  window.addEventListener('online', async () => {
     updateNetworkStatusUI();
-    hooks.flushPendingSync();
+    await hooks.flushPendingSync();
+    await hooks.refreshAccountFromCloud?.({ force: true });
   });
 
   window.addEventListener('offline', () => {

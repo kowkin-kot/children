@@ -372,13 +372,19 @@ export function setFeedingSubtype(sub) {
     nextSub = 'solids';
   }
   const prevSub = timer.subtype;
+  const prevFirst = timer.firstBreast;
+  let nextFirst = prevFirst;
   if (nextSub === 'both') {
     if (timer.active && (prevSub === 'left' || prevSub === 'right')) {
-      timer.firstBreast = prevSub;
-    } else if (timer.firstBreast !== 'left' && timer.firstBreast !== 'right') {
-      timer.firstBreast = getNextRecommendedBreast(store.appState);
+      nextFirst = prevSub;
+    } else if (prevFirst !== 'left' && prevFirst !== 'right') {
+      nextFirst = getNextRecommendedBreast(store.appState);
     }
   }
+  if (prevSub === nextSub && prevFirst === nextFirst) {
+    return;
+  }
+  timer.firstBreast = nextFirst;
   timer.subtype = nextSub;
   timer.updatedAt = Math.max(Date.now(), (Number(timer.updatedAt) || 0) + 1);
   renderJournalTimersUI();
@@ -388,7 +394,11 @@ export function setFeedingSubtype(sub) {
 
 export function setFeedingFirstBreast(side) {
   const timer = store.appState.timers.feeding;
-  timer.firstBreast = side === 'right' ? 'right' : 'left';
+  const nextFirst = side === 'right' ? 'right' : 'left';
+  if (timer.firstBreast === nextFirst) {
+    return;
+  }
+  timer.firstBreast = nextFirst;
   timer.updatedAt = Math.max(Date.now(), (Number(timer.updatedAt) || 0) + 1);
   renderJournalTimersUI();
   if (timer.active) renderJournalLogsList();

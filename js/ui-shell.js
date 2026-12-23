@@ -9,6 +9,7 @@ import {
   computeHereAndNowMetrics,
   getCurrentCaregiverName,
   writeCaregiverName,
+  writeLocalAccount,
   getNightSleepWindow,
   normalizeNightSleepWindow,
   parseClockHHMMToMinutes,
@@ -636,8 +637,12 @@ function recordNotificationHistoryEntries(alerts, now = Date.now()) {
 
   if (added) {
     store.appState.notifications.history = history.slice(0, 30);
-    if (store.initialCloudSyncDone) {
-      saveAppState();
+    if (store.currentAccountLogin) {
+      // Сохраняем историю уведомлений локально (без фоновых cloud-транзакций на каждый 30с тик и без вызова записи внутри onSnapshot)
+      writeLocalAccount(store.currentAccountLogin, store.currentAccountPassHash, store.appState, {
+        createdAt: store.currentAccountCreatedAt || undefined,
+        pendingSync: Boolean(store.pendingSyncState)
+      });
     }
     renderNotifHistoryList();
   }

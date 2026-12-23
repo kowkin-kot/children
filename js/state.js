@@ -549,6 +549,14 @@ export function mergeStateWithDefaults(rawState) {
     return merged;
   };
 
+  const rawTimers = {
+    feeding: normTimer(base.timers.feeding, rawState.timers?.feeding),
+    sleep: normTimer(base.timers.sleep, rawState.timers?.sleep),
+    walk: normTimer(base.timers.walk, rawState.timers?.walk),
+    pumping: normTimer(base.timers.pumping, rawState.timers?.pumping)
+  };
+  const reconciledTimers = reconcileStaleActiveTimers(rawTimers, mergedJournalLogs);
+
   const normNightWin = normalizeNightSleepWindow(rawState.nightSleepStartMin, rawState.nightSleepEndMin);
 
   return {
@@ -563,12 +571,7 @@ export function mergeStateWithDefaults(rawState) {
     hapticsEnabled: rawState.hapticsEnabled !== false,
     profileUpdatedAt: Number(rawState.profileUpdatedAt) || 0,
     uiUpdatedAt: Number(rawState.uiUpdatedAt) || 0,
-    timers: {
-      feeding: normTimer(base.timers.feeding, rawState.timers?.feeding),
-      sleep: normTimer(base.timers.sleep, rawState.timers?.sleep),
-      walk: normTimer(base.timers.walk, rawState.timers?.walk),
-      pumping: normTimer(base.timers.pumping, rawState.timers?.pumping)
-    },
+    timers: reconciledTimers,
     notifications: {
       ...base.notifications,
       ...(rawState.notifications || {}),
@@ -795,6 +798,55 @@ export function getStateRecordCount(rawState) {
     (norm.wardrobeSizes.clothing || norm.wardrobeSizes.shoe || norm.wardrobeSizes.hat || norm.wardrobeSizes.diaper || norm.wardrobeSizes.note)
   ) ? 1 : 0;
   return journalCount + diaryCount + growthCount + milestonesCount + teethCount + vaccinesCount + checkupsCount + customVisitsCount + solidsCount + milkBankCount + dailyExercisesCount + safetyCount + packingCount + hasWardrobe;
+}
+
+const TIMER_LOG_MATCHERS = {
+  sleep: l => l.type === 'sleep',
+  feeding: l => l.type === 'feeding' || l.type === 'feeding_solids',
+  walk: l => l.type === 'walk',
+  pumping: l => l.type === 'pumping'
+};
+
+export function reconcileStaleActiveTimers(timersObj, journalLogs = []) {
+  if (!timersObj || typeof timersObj !== 'object') return timersObj;
+  const logs = Array.isArray(journalLogs) ? journalLogs : [];
+  const nextTimers = { ...timersObj };
+
+  for (const [tKey, typeCheck] of Object.entries(TIMER_LOG_MATCHERS)) {
+    const tObj = nextTimers[tKey];
+    if (!tObj?.active || !tObj.startTime) continue;
+    const tStart = Number(tObj.startTime);
+    if (!Number.isFinite(tStart) || tStart <= 0) continue;
+    const tUpd = Number(tObj.updatedAt) || tStart;
+
+    const matchingClosed = logs.find(l => {
+      if (!l || !typeCheck(l)) return false;
+      const lStart = Number(l.startTime) || 0;
+      if (!lStart) return false;
+      const lEnd = Number(l.endTime) || lStart;
+      const lUpd = Number(l.updatedAt) || lEnd || lStart;
+      const hasPositiveDuration = lEnd > lStart || (Number(l.durationMin) || 0) > 0;
+      // 1) Та же сессия: старт совпадает (±5 мин) и запись завершилась после старта (терпимо к рассинхрону часов устройств до 10 мин)
+      const isSameSession = hasPositiveDuration
+        && Math.abs(lStart - tStart) <= 300000
+        && lEnd > tStart
+        && (lUpd + 600000 >= tUpd || lEnd > lStart);
+      // 2) Более поздняя завершённая сессия той же категории (не даём старому забытому таймеру висеть часами/днями)
+      const isNewerCompletedSession = lStart > tStart + 180000 && hasPositiveDuration && lEnd > tStart;
+      return isSameSession || isNewerCompletedSession;
+    });
+
+    if (matchingClosed) {
+      nextTimers[tKey] = {
+        ...tObj,
+        active: false,
+        startTime: null,
+        updatedAt: Math.max(tUpd, Number(matchingClosed.updatedAt) || Number(matchingClosed.endTime) || Date.now())
+      };
+    }
+  }
+
+  return nextTimers;
 }
 
 // Безопасное объединение нескольких состояний (от более старого к более новому) без потери записей
@@ -1231,36 +1283,9 @@ export function mergeAccountStates(statesList) {
       return delTs <= itemTs;
     });
 
-  // Если таймер активен на одном из устройств, но другой родитель уже сохранил завершённое событие с тем же временем начала (или более поздний сон) — закрываем устаревший таймер
-  const timerLogMatchers = {
-    sleep: l => l.type === 'sleep',
-    feeding: l => l.type === 'feeding' || l.type === 'feeding_solids',
-    walk: l => l.type === 'walk',
-    pumping: l => l.type === 'pumping'
-  };
-  for (const [tKey, typeCheck] of Object.entries(timerLogMatchers)) {
-    const tObj = mergedTimers[tKey];
-    if (!tObj?.active || !tObj.startTime) continue;
-    const tStart = Number(tObj.startTime);
-    const tUpd = Number(tObj.updatedAt) || tStart;
-    const matchingClosed = finalJournalLogs.find(l => {
-      if (!typeCheck(l)) return false;
-      const lStart = Number(l.startTime) || 0;
-      const lEnd = Number(l.endTime) || lStart;
-      const lUpd = Number(l.updatedAt) || lEnd || lStart;
-      const isSameSession = Math.abs(lStart - tStart) <= 180000 && lUpd >= tUpd;
-      const isNewerCompletedSleep = tKey === 'sleep' && lStart >= tStart && lEnd > lStart && lUpd > tUpd;
-      return isSameSession || isNewerCompletedSleep;
-    });
-    if (matchingClosed) {
-      mergedTimers[tKey] = {
-        ...tObj,
-        active: false,
-        startTime: null,
-        updatedAt: Math.max(tUpd, Number(matchingClosed.updatedAt) || Number(matchingClosed.endTime) || Date.now())
-      };
-    }
-  }
+  // Если таймер активен на одном из устройств, но другой родитель уже сохранил завершённое событие с тем же временем начала (или более позднюю сессию) — закрываем устаревший таймер
+  const reconciledMergedTimers = reconcileStaleActiveTimers(mergedTimers, finalJournalLogs);
+  Object.assign(mergedTimers, reconciledMergedTimers);
 
   const mergedNightWin = normalizeNightSleepWindow(
     bestProfileTs > 0 ? profileWinner.nightSleepStartMin : latestNorm.nightSleepStartMin,
@@ -1371,6 +1396,7 @@ export const hooks = {
   switchTab: () => {},
   toggleTimer: () => {},
   flushPendingSync: () => {},
+  refreshAccountFromCloud: () => {},
   enterMainApp: () => {},
   renderNightMode: () => {},
   renderSolidsMatrixSummary: () => {},

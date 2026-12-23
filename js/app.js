@@ -31,8 +31,10 @@ import {
 } from './pwa.js';
 import {
   flushPendingSync,
+  flushSyncOnBackground,
   syncSavedSessionFromCloud,
   refreshAccountFromCloud,
+  ensureRealtimeWatchdog,
   switchAuthMode,
   selectAuthInviteRole,
   handleAuthSubmit,
@@ -332,6 +334,7 @@ Object.assign(hooks, {
   switchTab,
   toggleTimer,
   flushPendingSync,
+  refreshAccountFromCloud,
   enterMainApp,
   renderNightMode,
   maybeAutoOpenNightMode,
@@ -566,7 +569,10 @@ async function initApp() {
 
   const refreshAndSyncNotifications = () => {
     if (!store.currentAccountLogin) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      flushSyncOnBackground();
+      return;
+    }
     renderHereAndNowWidget();
     evaluateSmartNotifications();
     renderNightMode();
@@ -575,6 +581,8 @@ async function initApp() {
 
   document.addEventListener('visibilitychange', refreshAndSyncNotifications);
   window.addEventListener('focus', refreshAndSyncNotifications);
+  window.addEventListener('pagehide', flushSyncOnBackground);
+  window.addEventListener('beforeunload', flushSyncOnBackground);
 
   setInterval(() => {
     if (!store.currentAccountLogin) return;
@@ -601,6 +609,7 @@ async function initApp() {
       renderQuietNapCalculator();
     }
     renderMilkBankModal();
+    ensureRealtimeWatchdog();
   }, 30000);
 }
 
