@@ -9,6 +9,7 @@ import {
 import {
   store,
   hooks,
+  calculateBabyAge,
   getCurrentCaregiverName,
   markDeletedId
 } from '../state.js';
@@ -25,11 +26,45 @@ import {
 } from '../utils.js';
 import { saveAppState } from '../firebase.js';
 
-export function renderTeethChart() {
+export const TEETH_CHART_MIN_WEEKS = 14;
+
+export function hasAnyRecordedTeeth(appState = store.appState) {
+  const teethMap = appState?.teethMap || {};
+  return Object.values(teethMap).some(
+    rec => rec && (rec.erupted || Boolean(rec.date) || (Array.isArray(rec.symptoms) && rec.symptoms.length > 0))
+  );
+}
+
+export function shouldShowTeethChart(appState = store.appState, ageInfo = null) {
+  if (hasAnyRecordedTeeth(appState)) return true;
+  const age = ageInfo || calculateBabyAge(appState?.babyDob);
+  return age.weeks >= TEETH_CHART_MIN_WEEKS || age.monthsFloat >= 3.5;
+}
+
+export function openHealthTeethSection() {
+  if (typeof hooks.switchTab === 'function') {
+    hooks.switchTab('health', { preserveScroll: true });
+  }
+  renderTeethChart({ forceShow: true });
+  const card = document.getElementById('health-teeth-card');
+  if (card) {
+    card.classList.remove('hidden');
+    requestAnimationFrame(() => {
+      card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+}
+
+export function renderTeethChart(options = {}) {
+  const card = document.getElementById('health-teeth-card');
   const container = document.getElementById('teeth-chart-container');
   const badge = document.getElementById('teeth-progress-badge');
   const forecastBox = document.getElementById('teeth-forecast-box');
-  if (!container) return;
+  const visible = Boolean(options?.forceShow) || shouldShowTeethChart(store.appState);
+  if (card) {
+    card.classList.toggle('hidden', !visible);
+  }
+  if (!container || !visible) return;
 
   const teethMap = store.appState.teethMap || {};
   const eruptedCount = PRIMARY_TEETH.filter(t => teethMap[t.id]?.erupted).length;

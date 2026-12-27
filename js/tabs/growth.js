@@ -1,8 +1,9 @@
 // Вкладка 4: Рост и вес (масштабируемый график норм ВОЗ от 0 до 5 лет с горизонтальным скроллом и историей замеров)
 
 import { WHO_STANDARDS, getInterpolatedWhoForMonth } from '../data.js';
-import { store, calculateBabyAge, markDeletedId } from '../state.js';
-import { escapeHtml, generateEntityId, getTodayIso, formatDateRu, showToast, triggerHaptic } from '../utils.js';
+import { store, calculateBabyAge, isBreastfeedingEnded, markDeletedId } from '../state.js';
+import { extractMlFromFeedingLog } from '../export-tools.js';
+import { escapeHtml, generateEntityId, getTodayIso, formatDateRu, formatMinutesHuman, showToast, triggerHaptic } from '../utils.js';
 import { saveAppState } from '../firebase.js';
 
 const VALID_ZOOM_SPANS = [3, 6, 12, 60];
@@ -217,6 +218,220 @@ export function deleteGrowthRecord(recId) {
   renderGrowthTab();
   triggerHaptic('warning');
   showToast('Замер удалён');
+}
+
+export function computeFeedingVolumeAndBalanceStats(appState = store.appState, daysCount = 14, nowMs = Date.now()) {
+  const logs = Array.isArray(appState?.journalLogs) ? appState.journalLogs : [];
+  const nowDate = new Date(nowMs);
+  const todayStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate(), 0, 0, 0, 0).getTime();
+
+  const daily = [];
+  for (let i = daysCount - 1; i >= 0; i--) {
+    const dayStart = todayStart - i * 86400000;
+    const dayEnd = dayStart + 86400000;
+    const dObj = new Date(dayStart);
+    const label = `${String(dObj.getDate()).padStart(2, '0')}.${String(dObj.getMonth() + 1).padStart(2, '0')}`;
+
+    let totalMl = 0;
+    let formulaMl = 0;
+    let breastMilkMl = 0;
+    let bottleCount = 0;
+    let breastCount = 0;
+
+    for (const l of logs) {
+      if (!l || l.type !== 'feeding') continue;
+      const s = Number(l.startTime) || 0;
+      if (!s || s < dayStart || s >= dayEnd) continue;
+
+      const ml = extractMlFromFeedingLog(l);
+      if (ml > 0) {
+        totalMl += ml;
+        const lowTitle = String(l.title || '').toLowerCase();
+        if (lowTitle.includes('смесь')) {
+          formulaMl += ml;
+        } else {
+          breastMilkMl += ml;
+        }
+      }
+      if (l.subtype === 'bottle') bottleCount++;
+      if (l.subtype === 'left' || l.subtype === 'right' || l.subtype === 'both') breastCount++;
+    }
+
+    daily.push({
+      dateLabel: label,
+      totalMl,
+      formulaMl,
+      breastMilkMl,
+      bottleCount,
+      breastCount
+    });
+  }
+
+  const last7Days = daily.slice(-7);
+  const activeMlDays7 = last7Days.filter(d => d.totalMl > 0);
+  const weekTotalMl = last7Days.reduce((acc, d) => acc + d.totalMl, 0);
+  const weekAvgMlPerActiveDay = activeMlDays7.length > 0 ? Math.round(weekTotalMl / activeMlDays7.length) : 0;
+  const todayMl = daily.length ? daily[daily.length - 1].totalMl : 0;
+
+  // Баланс левой и правой груди за 7 дней
+  const weekCutoff = todayStart - 6 * 86400000;
+  let leftCount = 0;
+  let rightCount = 0;
+  let bothCount = 0;
+  let leftMin = 0;
+  let rightMin = 0;
+
+  for (const l of logs) {
+    if (!l || l.type !== 'feeding') continue;
+    const s = Number(l.startTime) || 0;
+    if (!s || s < weekCutoff || s > nowMs + 60000) continue;
+    const durMin = Math.max(0, Number(l.durationMin) || Math.round(((Number(l.endTime) || s) - s) / 60000));
+
+    if (l.subtype === 'left') {
+      leftCount++;
+      leftMin += durMin;
+    } else if (l.subtype === 'right') {
+      rightCount++;
+      rightMin += durMin;
+    } else if (l.subtype === 'both') {
+      bothCount++;
+      const half = Math.round(durMin / 2);
+      leftMin += half;
+      rightMin += Math.max(0, durMin - half);
+    }
+  }
+
+  const totalSideSessions = leftCount + rightCount;
+  const leftSharePct = totalSideSessions > 0
+    ? Math.round((leftCount / totalSideSessions) * 100)
+    : (leftMin + rightMin > 0 ? Math.round((leftMin / (leftMin + rightMin)) * 100) : 50);
+  const rightSharePct = totalSideSessions > 0 || (leftMin + rightMin > 0) ? 100 - leftSharePct : 50;
+
+  // Ориентир суточного объёма по последнему весу (для малышей до 6 месяцев: ~150 мл/кг, но не более 950 мл)
+  const latestWeightRec = [...(appState?.growthRecords || [])]
+    .filter(r => Number(r?.weight) > 0)
+    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
+    .pop();
+  const age = calculateBabyAge(appState?.babyDob);
+  let targetDailyMlRange = null;
+  if (latestWeightRec && age.monthsFloat < 7.5) {
+    const w = Number(latestWeightRec.weight);
+    const minRef = Math.min(900, Math.round(w * 135));
+    const maxRef = Math.min(1000, Math.round(w * 165));
+    targetDailyMlRange = { weightKg: w, minMl: minRef, maxMl: maxRef };
+  }
+
+  return {
+    daily,
+    todayMl,
+    weekTotalMl,
+    weekAvgMlPerActiveDay,
+    activeMlDaysCount7: activeMlDays7.length,
+    leftCount,
+    rightCount,
+    bothCount,
+    leftMin,
+    rightMin,
+    leftSharePct,
+    rightSharePct,
+    hasBreastStats: (leftCount + rightCount + bothCount) > 0,
+    hasMlStats: daily.some(d => d.totalMl > 0),
+    targetDailyMlRange
+  };
+}
+
+export function renderFeedingAnalyticsCard() {
+  const card = document.getElementById('growth-feeding-analytics-card');
+  if (!card) return;
+
+  const appState = store.appState;
+  const stats = computeFeedingVolumeAndBalanceStats(appState, 14);
+  const bfEnded = isBreastfeedingEnded(appState);
+
+  const maxMl = Math.max(300, ...stats.daily.map(d => d.totalMl));
+  const barsHtml = stats.daily.map(d => {
+    const pct = d.totalMl > 0 ? Math.max(10, Math.round((d.totalMl / maxMl) * 100)) : 0;
+    const isToday = d.dateLabel === stats.daily[stats.daily.length - 1].dateLabel;
+    return `
+      <div class="flex flex-col items-center gap-1 min-w-0">
+        <div class="w-full h-24 rounded-lg bg-warmgray/80 dark:bg-slate-800/80 flex items-end overflow-hidden p-0.5" title="${escapeHtml(d.dateLabel)}: ${d.totalMl} мл">
+          <div class="w-full rounded-md transition-all ${isToday ? 'bg-rose-500' : d.totalMl > 0 ? 'bg-sky-500/85' : 'bg-transparent'}" style="height:${pct}%"></div>
+        </div>
+        <span class="text-[9px] font-semibold tabular-nums ${isToday ? 'text-rose-500 font-bold' : 'text-slate-400'}">${escapeHtml(d.dateLabel.slice(0, 2))}</span>
+      </div>
+    `;
+  }).join('');
+
+  const balanceBlockHtml = !bfEnded ? `
+    <div class="pt-3 border-t border-stone-100 dark:border-slate-800 space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span class="font-bold text-slate-800 dark:text-slate-100">Баланс левой и правой груди (за 7 дней)</span>
+        <span class="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+          ${stats.hasBreastStats ? `Л: ${stats.leftCount} (${formatMinutesHuman(stats.leftMin)}) · П: ${stats.rightCount} (${formatMinutesHuman(stats.rightMin)})${stats.bothCount > 0 ? ` · Обе: ${stats.bothCount}` : ''}` : 'Пока нет отметок'}
+        </span>
+      </div>
+      ${stats.hasBreastStats ? `
+        <div class="space-y-1">
+          <div class="w-full h-2.5 rounded-full bg-stone-100 dark:bg-slate-800 overflow-hidden flex">
+            <div class="h-full bg-rose-500 transition-all" style="width:${stats.leftSharePct}%"></div>
+            <div class="h-full bg-amber-400 transition-all" style="width:${stats.rightSharePct}%"></div>
+          </div>
+          <div class="flex items-center justify-between text-[11px] font-bold tabular-nums">
+            <span class="text-rose-600 dark:text-rose-300">Левая: ${stats.leftSharePct}%</span>
+            <span class="text-amber-700 dark:text-amber-300">Правая: ${stats.rightSharePct}%</span>
+          </div>
+        </div>
+      ` : `
+        <p class="text-[11px] text-slate-400">Отмечайте левую или правую грудь в «Журнале», чтобы видеть симметрию прикладываний.</p>
+      `}
+    </div>
+  ` : '';
+
+  card.innerHTML = `
+    <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-4 sm:p-6 space-y-4 shadow-2xs">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 class="font-display font-extrabold text-base sm:text-lg text-slate-900 dark:text-slate-100">Объём питания и баланс груди</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Динамика миллилитров (смесь и сцеженное молоко) за 14 дней</p>
+        </div>
+        ${stats.targetDailyMlRange ? `
+          <span class="px-2.5 py-1 rounded-xl bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 text-[11px] font-bold tabular-nums">
+            Ориентир (${stats.targetDailyMlRange.weightKg} кг): ${stats.targetDailyMlRange.minMl}–${stats.targetDailyMlRange.maxMl} мл/сут
+          </span>
+        ` : ''}
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 sm:gap-3">
+        <div class="p-3 rounded-2xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-100/80 dark:border-rose-900/40">
+          <div class="text-[10px] sm:text-[11px] font-semibold text-rose-700 dark:text-rose-300">Сегодня</div>
+          <div class="font-display font-extrabold text-sm sm:text-lg text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">${stats.todayMl > 0 ? `${stats.todayMl} мл` : '0 мл'}</div>
+        </div>
+        <div class="p-3 rounded-2xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-100/80 dark:border-sky-900/40">
+          <div class="text-[10px] sm:text-[11px] font-semibold text-sky-700 dark:text-sky-300">Среднее / день</div>
+          <div class="font-display font-extrabold text-sm sm:text-lg text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">${stats.weekAvgMlPerActiveDay > 0 ? `${stats.weekAvgMlPerActiveDay} мл` : '—'}</div>
+        </div>
+        <div class="p-3 rounded-2xl bg-warmgray/80 dark:bg-slate-800/80 border border-stone-200/70 dark:border-slate-700">
+          <div class="text-[10px] sm:text-[11px] font-semibold text-slate-500 dark:text-slate-400">За 7 дней</div>
+          <div class="font-display font-extrabold text-sm sm:text-lg text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">${stats.weekTotalMl > 0 ? `${stats.weekTotalMl} мл` : '—'}</div>
+        </div>
+      </div>
+
+      ${stats.hasMlStats ? `
+        <div class="space-y-1.5">
+          <div class="grid grid-flow-col auto-cols-fr gap-1 sm:gap-1.5">
+            ${barsHtml}
+          </div>
+          <div class="text-[10px] text-slate-400 text-right tabular-nums">Максимум на графике: ${maxMl} мл</div>
+        </div>
+      ` : `
+        <div class="py-3 px-3 rounded-2xl bg-warmgray/50 dark:bg-slate-800/50 text-xs text-slate-500 dark:text-slate-400 text-center">
+          Указывайте миллилитры при записи бутылочки или сцеженного молока — здесь появится график суточного объёма.
+        </div>
+      `}
+
+      ${balanceBlockHtml}
+    </div>
+  `;
 }
 
 export function renderGrowthTab() {
@@ -520,4 +735,5 @@ export function renderGrowthTab() {
       `).join('');
     }
   }
+  renderFeedingAnalyticsCard();
 }

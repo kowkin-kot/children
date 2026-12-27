@@ -1,7 +1,7 @@
-// Ночной режим «для одной руки» — ультра-тёмный тёплый интерфейс с крупными кнопками кормления и сна
+// Ночной режим «для одной руки» + режим мягкого ночника со Screen Wake Lock
 
 import { store, computeHereAndNowMetrics, getCurrentCaregiverName } from './state.js';
-import { escapeHtml, formatMinutesHuman, formatClockHHMM, lockScrollForOverlay, unlockScrollForOverlay, triggerHaptic } from './utils.js';
+import { escapeHtml, formatMinutesHuman, formatClockHHMM, lockScrollForOverlay, unlockScrollForOverlay, triggerHaptic, showToast } from './utils.js';
 import {
   setFeedingSubtype,
   setFeedingFirstBreast,
@@ -13,6 +13,58 @@ import {
 let isNightModeOpen = false;
 let nightDimLevel = 0; // 0 = стандартный тёплый, 1 = приглушённый, 2 = ультра-тёмный
 let nightModeDismissedManually = false;
+
+// Состояние встроенного ночника
+let isNightLightOpen = false;
+let nightLightWarmth = 'amber'; // 'red' | 'amber' | 'candle'
+let nightLightBrightness = 65; // 20..100
+let wakeLockPreferred = true;
+let wakeLockSentinel = null;
+let wakeLockActive = false;
+
+async function acquireWakeLock() {
+  if (!wakeLockPreferred || !isNightModeOpen || !isNightLightOpen) return false;
+  if (typeof navigator === 'undefined' || !('wakeLock' in navigator) || !navigator.wakeLock?.request) {
+    wakeLockActive = false;
+    return false;
+  }
+  try {
+    if (wakeLockSentinel) return true;
+    wakeLockSentinel = await navigator.wakeLock.request('screen');
+    wakeLockActive = true;
+    wakeLockSentinel.addEventListener('release', () => {
+      wakeLockSentinel = null;
+      wakeLockActive = false;
+      if (isNightModeOpen && isNightLightOpen) {
+        renderNightMode();
+      }
+    });
+    return true;
+  } catch (_) {
+    wakeLockSentinel = null;
+    wakeLockActive = false;
+    return false;
+  }
+}
+
+async function releaseWakeLock() {
+  const sentinel = wakeLockSentinel;
+  wakeLockSentinel = null;
+  wakeLockActive = false;
+  if (sentinel && typeof sentinel.release === 'function') {
+    try {
+      await sentinel.release();
+    } catch (_) {}
+  }
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && isNightModeOpen && isNightLightOpen && wakeLockPreferred) {
+      acquireWakeLock().then(() => renderNightMode());
+    }
+  });
+}
 
 export function isAutoNightHours(date = new Date()) {
   const h = date.getHours();
@@ -27,7 +79,6 @@ export function maybeAutoOpenNightMode({ forceOnLaunch = false, now = new Date()
   if (!store.currentAccountLogin) return false;
   const inNightWindow = isAutoNightHours(now);
   if (!inNightWindow) {
-    // Сбрасываем ручной выход днём, чтобы следующей ночью в 23:00 авто-включение снова сработало
     nightModeDismissedManually = false;
     return false;
   }
@@ -65,7 +116,9 @@ export function openNightMode() {
 
 export function closeNightMode() {
   isNightModeOpen = false;
+  isNightLightOpen = false;
   nightModeDismissedManually = true;
+  releaseWakeLock();
   const overlay = document.getElementById('night-mode-overlay');
   if (overlay) {
     overlay.classList.add('hidden');
@@ -75,6 +128,44 @@ export function closeNightMode() {
   const isDark = document.documentElement.classList.contains('dark');
   const metaTheme = document.getElementById('meta-theme-color');
   if (metaTheme) metaTheme.setAttribute('content', isDark ? '#020617' : '#FDFBF7');
+}
+
+export function toggleNightLightScreen() {
+  isNightLightOpen = !isNightLightOpen;
+  triggerHaptic('soft');
+  if (isNightLightOpen && wakeLockPreferred) {
+    acquireWakeLock().then(() => renderNightMode());
+  } else {
+    releaseWakeLock();
+  }
+  renderNightMode();
+}
+
+export function setNightLightWarmth(tone) {
+  nightLightWarmth = ['red', 'amber', 'candle'].includes(tone) ? tone : 'amber';
+  triggerHaptic('soft');
+  renderNightMode();
+}
+
+export function setNightLightBrightness(val) {
+  const num = Number(val);
+  nightLightBrightness = Number.isFinite(num) ? Math.max(20, Math.min(100, Math.round(num))) : 65;
+  renderNightMode();
+}
+
+export function toggleNightLightWakeLock() {
+  wakeLockPreferred = !wakeLockPreferred;
+  if (wakeLockPreferred && isNightLightOpen) {
+    acquireWakeLock().then((ok) => {
+      if (!ok) {
+        showToast('Экран может гаснуть сам (браузер не поддерживает блокировку сна)');
+      }
+      renderNightMode();
+    });
+  } else {
+    releaseWakeLock();
+    renderNightMode();
+  }
 }
 
 export function cycleNightDimLevel() {
@@ -128,10 +219,84 @@ export function updateNightModeClock() {
   }
 }
 
+function getNightLightGradientStyle() {
+  const alpha = (0.28 + (nightLightBrightness / 100) * 0.68).toFixed(2);
+  if (nightLightWarmth === 'red') {
+    return `background: radial-gradient(circle at 50% 38%, rgba(215, 58, 28, ${alpha}) 0%, rgba(128, 20, 10, ${alpha}) 62%, rgba(44, 7, 4, 0.96) 100%);`;
+  }
+  if (nightLightWarmth === 'candle') {
+    return `background: radial-gradient(circle at 50% 38%, rgba(255, 210, 152, ${alpha}) 0%, rgba(219, 134, 62, ${alpha}) 62%, rgba(72, 34, 12, 0.95) 100%);`;
+  }
+  return `background: radial-gradient(circle at 50% 38%, rgba(244, 154, 62, ${alpha}) 0%, rgba(168, 72, 18, ${alpha}) 62%, rgba(56, 20, 6, 0.96) 100%);`;
+}
+
 export function renderNightMode() {
   if (!isNightModeOpen) return;
   const overlay = document.getElementById('night-mode-overlay');
   if (!overlay) return;
+
+  if (isNightLightOpen) {
+    const wakeSupported = typeof navigator !== 'undefined' && 'wakeLock' in navigator;
+    const toneBtn = (key, label) => {
+      const active = nightLightWarmth === key;
+      return `
+        <button type="button" onclick="setNightLightWarmth('${key}')" class="flex-1 min-h-[42px] px-2.5 py-2 rounded-xl border text-xs font-bold transition ${
+          active
+            ? 'bg-white/25 border-white/60 text-white shadow-sm'
+            : 'bg-black/25 border-white/15 text-white/75 hover:bg-black/35'
+        }">${label}</button>
+      `;
+    };
+
+    overlay.innerHTML = `
+      <div class="w-full flex-1 flex flex-col justify-between px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1.25rem+env(safe-area-inset-bottom))]" style="${getNightLightGradientStyle()}">
+        <div class="w-full max-w-md mx-auto flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span id="night-mode-clock" class="font-mono font-bold text-2xl tracking-wider text-white/90 tabular-nums">${formatClockHHMM(Date.now())}</span>
+            <span class="px-2.5 py-1 rounded-lg bg-black/25 border border-white/15 text-[11px] font-bold text-white/85">Ночник ${nightLightBrightness}%</span>
+          </div>
+          <button type="button" onclick="toggleNightLightScreen()" class="min-h-[40px] px-3.5 py-2 rounded-xl bg-black/30 border border-white/25 text-xs font-bold text-white active:scale-95 transition">
+            К таймерам
+          </button>
+        </div>
+
+        <div class="w-full max-w-md mx-auto text-center space-y-1.5 my-auto px-4 pointer-events-none">
+          <div class="text-sm font-bold text-white/80">Мягкий свет без лишнего синего спектра</div>
+          <div class="text-xs text-white/60">Удобно переодеть малыша или проверить бутылочку, не включая верхний свет</div>
+        </div>
+
+        <div class="w-full max-w-md mx-auto rounded-3xl bg-black/35 backdrop-blur-md border border-white/15 p-4 space-y-3.5">
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-xs font-bold text-white/90 tabular-nums">
+              <span>Яркость ночника</span>
+              <span>${nightLightBrightness}%</span>
+            </div>
+            <input type="range" min="20" max="100" step="5" value="${nightLightBrightness}" oninput="setNightLightBrightness(this.value)" class="w-full accent-amber-300 cursor-pointer" />
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            ${toneBtn('red', 'Красный')}
+            ${toneBtn('amber', 'Янтарный')}
+            ${toneBtn('candle', 'Свеча')}
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="toggleNightLightWakeLock()" class="flex-1 min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold transition ${
+              wakeLockPreferred
+                ? 'bg-white/20 border-white/40 text-white'
+                : 'bg-black/25 border-white/15 text-white/70'
+            }">
+              ${wakeLockPreferred ? (wakeLockActive ? 'Экран не гаснет (активно)' : (wakeSupported ? 'Не гасить экран (вкл.)' : 'Не гасить экран (недоступно)')) : 'Автоблокировка экрана (вкл.)'}
+            </button>
+            <button type="button" onclick="closeNightMode()" class="min-h-[44px] px-4 py-2 rounded-xl bg-black/40 border border-white/20 text-xs font-bold text-white/90 active:scale-95 transition">
+              Выйти
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
 
   const appState = store.appState;
   const bfEnded = Boolean(appState.breastfeedingEnded);
@@ -195,17 +360,20 @@ export function renderNightMode() {
 
   overlay.innerHTML = `
     <div class="w-full max-w-md mx-auto flex-1 flex flex-col justify-between px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1.25rem+env(safe-area-inset-bottom))] transition-opacity duration-200 ${dimOpacityCls}">
-      <!-- Верхняя панель: часы, роль, яркость и выход -->
-      <div class="flex items-center justify-between gap-2">
+      <!-- Верхняя панель: часы, роль, ночник, яркость и выход -->
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <span id="night-mode-clock" class="font-mono font-bold text-2xl tracking-wider text-[#d89d6b] tabular-nums">${formatClockHHMM(Date.now())}</span>
           <span class="px-2 py-0.5 rounded-lg bg-[#1a0d08] border border-[#2f180f] text-[11px] font-semibold text-[#9e6e4a] truncate">${escapeHtml(caregiver)}</span>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
-          <button type="button" onclick="cycleNightDimLevel()" class="px-3 py-2 rounded-xl bg-[#1a0d08] border border-[#301910] text-[11px] font-bold text-[#bd8253] active:scale-95 transition">
+          <button type="button" onclick="toggleNightLightScreen()" class="px-2.5 py-2 rounded-xl bg-[#2a150b] border border-[#5e311c] text-[11px] font-bold text-[#f0ba8a] active:scale-95 transition">
+            Ночник
+          </button>
+          <button type="button" onclick="cycleNightDimLevel()" class="px-2.5 py-2 rounded-xl bg-[#1a0d08] border border-[#301910] text-[11px] font-bold text-[#bd8253] active:scale-95 transition">
             ${dimLabel}
           </button>
-          <button type="button" onclick="closeNightMode()" class="px-3 py-2 rounded-xl bg-[#1f0f09] border border-[#3b1f14] text-xs font-bold text-[#d89d6b] active:scale-95 transition">
+          <button type="button" onclick="closeNightMode()" class="px-2.5 py-2 rounded-xl bg-[#1f0f09] border border-[#3b1f14] text-xs font-bold text-[#d89d6b] active:scale-95 transition">
             Выйти
           </button>
         </div>

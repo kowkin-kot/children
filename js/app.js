@@ -44,6 +44,7 @@ import {
 import {
   renderHeaderBabyInfo,
   toggleSleepDebtDetails,
+  toggleScheduleForecast,
   openSleepDebtInfoModal,
   renderHereAndNowWidget,
   evaluateSmartNotifications,
@@ -105,6 +106,10 @@ import {
 import {
   openNightMode,
   closeNightMode,
+  toggleNightLightScreen,
+  setNightLightWarmth,
+  setNightLightBrightness,
+  toggleNightLightWakeLock,
   cycleNightDimLevel,
   nightSelectFeedingSubtype,
   nightSelectFirstBreast,
@@ -164,6 +169,7 @@ import {
   renderJournalTab
 } from './tabs/journal.js';
 import {
+  openHealthTeethSection,
   renderTeethChart,
   openToothModal,
   toggleTempToothSymptom,
@@ -208,6 +214,12 @@ import {
   resetTodayDailyExercises
 } from './tabs/symptoms.js';
 import {
+  setVisionStage,
+  resetVisionStageToBabyAge,
+  setVisionScene,
+  setVisionDistanceCm
+} from './tabs/vision.js';
+import {
   setHomeSafetyStage,
   resetHomeSafetyStageToBabyAge,
   toggleHomeSafetyItem,
@@ -215,6 +227,7 @@ import {
   setWeatherTemp,
   setWeatherMode,
   toggleWeatherWind,
+  fetchLocalWeatherByGeo,
   toggleWardrobeSizeGuide,
   saveWardrobeSizes,
   setPackingListId,
@@ -234,6 +247,16 @@ import {
   toggleQuietNapActivityCheck
 } from './tabs/quiet-nap.js';
 import { addDiaryEntry, deleteDiaryEntry, renderDiaryTab } from './tabs/diary.js';
+import {
+  renderMonthlyRecapCard,
+  shiftMonthlyRecapMonth,
+  downloadMonthlyRecapPng
+} from './monthly-card.js';
+import {
+  exportAccountBackupJson,
+  exportJournalCsv,
+  exportHealthCalendarIcs
+} from './export-tools.js';
 import {
   syncAchievementsState,
   renderProfileAchievementsCard,
@@ -309,6 +332,7 @@ function renderAll() {
 }
 
 function enterMainApp() {
+  store.activeTab = 'journal';
   const gate = document.getElementById('auth-gate-screen');
   if (gate) gate.classList.add('hidden');
   applyThemeMode(store.appState.themeMode || 'auto');
@@ -342,6 +366,7 @@ Object.assign(hooks, {
   syncSolidsMatrixFromLog,
   renderMilkBankSummary,
   renderMilkBankModal,
+  renderMonthlyRecapCard,
   renderJournalLogsList,
   renderProfileAchievementsCard,
   renderQuietNapCalculator,
@@ -432,6 +457,10 @@ Object.assign(window, {
   setDailyExerciseCategory,
   toggleDailyExercise,
   resetTodayDailyExercises,
+  setVisionStage,
+  resetVisionStageToBabyAge,
+  setVisionScene,
+  setVisionDistanceCm,
   setHomeSafetyStage,
   resetHomeSafetyStageToBabyAge,
   toggleHomeSafetyItem,
@@ -439,6 +468,7 @@ Object.assign(window, {
   setWeatherTemp,
   setWeatherMode,
   toggleWeatherWind,
+  fetchLocalWeatherByGeo,
   toggleWardrobeSizeGuide,
   saveWardrobeSizes,
   setPackingListId,
@@ -454,6 +484,11 @@ Object.assign(window, {
   toggleQuietNapActivityCheck,
   addDiaryEntry,
   deleteDiaryEntry,
+  shiftMonthlyRecapMonth,
+  downloadMonthlyRecapPng,
+  exportAccountBackupJson,
+  exportJournalCsv,
+  exportHealthCalendarIcs,
   closeModal,
   previewHapticsSetting,
   updateProfileNightSleepPreview,
@@ -476,7 +511,9 @@ Object.assign(window, {
   handleSmartNotifAction,
   snoozeSmartNotif,
   toggleSleepDebtDetails,
+  toggleScheduleForecast,
   openSleepDebtInfoModal,
+  openHealthTeethSection,
   openSolidsMatrixModal,
   setSolidsMatrixCategory,
   setSolidsMatrixStatusFilter,
@@ -490,6 +527,10 @@ Object.assign(window, {
   logSolidsFoodToJournalFromMatrix,
   openNightMode,
   closeNightMode,
+  toggleNightLightScreen,
+  setNightLightWarmth,
+  setNightLightBrightness,
+  toggleNightLightWakeLock,
   cycleNightDimLevel,
   nightSelectFeedingSubtype,
   nightSelectFirstBreast,

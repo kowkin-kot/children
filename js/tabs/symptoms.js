@@ -16,8 +16,9 @@ import {
   renderPackingLists
 } from './advice-tools.js';
 import { renderQuietNapCalculator } from './quiet-nap.js';
+import { renderBabyVisionHelper } from './vision.js';
 
-const VALID_ADVICE_SUBTABS = ['guides', 'exercises', 'safety', 'sleep_insights', 'quiet_nap', 'wardrobe', 'packing'];
+const VALID_ADVICE_SUBTABS = ['guides', 'exercises', 'vision', 'safety', 'sleep_insights', 'quiet_nap', 'wardrobe', 'packing'];
 
 let activeAdviceSubtab = 'guides';
 let activeAdviceCategory = 'all';
@@ -372,6 +373,10 @@ export function renderSymptoms() {
 
   if (activeAdviceSubtab === 'exercises') {
     renderDailyExercises();
+    return;
+  }
+  if (activeAdviceSubtab === 'vision') {
+    renderBabyVisionHelper();
     return;
   }
   if (activeAdviceSubtab === 'safety') {

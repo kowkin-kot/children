@@ -1,8 +1,9 @@
 // Вкладка 1: Развитие по неделям (1–260 недель)
 
-import { getWeekData, getInterpolatedWhoForMonth } from '../data.js';
+import { getWeekData, getInterpolatedWhoForMonth, PRIMARY_TEETH } from '../data.js';
 import { MOM_SUPPORT_BY_WEEK } from '../data/mom-support.js';
 import { store, calculateBabyAge } from '../state.js';
+import { TEETH_CHART_MIN_WEEKS } from './health.js';
 import { saveAppState } from '../firebase.js';
 import { escapeHtml, triggerHaptic } from '../utils.js';
 
@@ -219,6 +220,37 @@ export function renderDevelopmentTab() {
         Если подавленность, сильная тревога или бессилие держатся дольше двух недель — не оставайтесь с этим наедине: расскажите близким и обратитесь за поддержкой к врачу или перинатальному психологу.
       </p>
     </div>
+
+    ${(() => {
+      const teethMap = appState.teethMap || {};
+      const eruptedCount = PRIMARY_TEETH.filter(t => teethMap[t.id]?.erupted).length;
+      const ageFitsTeething = sel >= TEETH_CHART_MIN_WEEKS || curBabyWeek >= TEETH_CHART_MIN_WEEKS;
+      if (!ageFitsTeething || eruptedCount >= 20) return '';
+
+      const headline = eruptedCount === 0
+        ? (sel < 22 ? 'Скоро могут начаться первые зубки' : 'Пора отмечать первые зубки и симптомы')
+        : `Зубная карта: уже отмечено ${eruptedCount} из 20`;
+      const desc = eruptedCount === 0
+        ? 'Начиная с 3.5–4 месяцев удобно фиксировать набухание дёсен, слюнотечение и дату появления первых резцов.'
+        : 'Отмечайте новые зубки на схеме, чтобы видеть прогноз прорезывания и не забывать про уход.';
+
+      return `
+        <div class="bg-white dark:bg-slate-900 rounded-3xl border border-amber-200/80 dark:border-amber-800/50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+          <div class="flex items-start gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-2xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200/70 dark:border-amber-800/50 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4c-2 0-3.5 1.8-3.5 4.2 0 2.1.8 4.4 1.6 7 .6 2 1.2 4.8 2.4 4.8 1 0 1.4-2.2 2.2-4.2.5-1.2 1.2-1.8 2.3-1.8s1.8.6 2.3 1.8c.8 2 1.2 4.2 2.2 4.2 1.2 0 1.8-2.8 2.4-4.8.8-2.6 1.6-4.9 1.6-7C20.5 5.8 19 4 17 4c-1.5 0-2.7.7-3.8 1.2-.8.4-1.6.4-2.4 0C9.7 4.7 8.5 4 7 4Z"/></svg>
+            </div>
+            <div class="min-w-0 space-y-0.5">
+              <div class="font-display font-extrabold text-sm text-slate-900 dark:text-slate-100">${escapeHtml(headline)}</div>
+              <p class="text-xs text-slate-500 dark:text-slate-400 leading-snug">${escapeHtml(desc)}</p>
+            </div>
+          </div>
+          <button type="button" onclick="openHealthTeethSection()" class="min-h-[42px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition shrink-0 cursor-pointer">
+            Открыть карту зубов
+          </button>
+        </div>
+      `;
+    })()}
   `;
   justCheckedMilestoneKey = '';
 }

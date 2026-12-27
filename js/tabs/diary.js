@@ -46,6 +46,9 @@ export function deleteDiaryEntry(entryId) {
 export function renderDiaryTab() {
   hooks.renderMilkBankSummary();
   hooks.renderSolidsMatrixSummary();
+  if (typeof hooks.renderMonthlyRecapCard === 'function') {
+    hooks.renderMonthlyRecapCard();
+  }
   const list = document.getElementById('diary-entries-list');
   if (!list) return;
 

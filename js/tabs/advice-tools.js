@@ -31,6 +31,8 @@ let sleepInsightsDays = 30;
 let weatherTempC = 14;
 let weatherMode = 'stroller';
 let weatherWindy = false;
+let weatherGeoLoading = false;
+let weatherGeoStatus = '';
 let showSizeGuideTable = false;
 let activePackingListId = 'walk';
 let justCheckedSafetyId = '';
@@ -332,6 +334,154 @@ function avgNum(arr, getter) {
   return arr.reduce((acc, item) => acc + getter(item), 0) / arr.length;
 }
 
+export function analyzeNapTransitionReadiness(appState = store.appState, nowMs = Date.now()) {
+  const age = calculateBabyAge(appState?.babyDob);
+  const m = age.monthsFloat;
+  const norms = getAgeSleepAndFeedNorms();
+  const win = getNightSleepWindow(appState);
+
+  let transitionLabel = '';
+  let expectedOldNaps = null;
+  let expectedNewNaps = null;
+  let gentleTip = '';
+
+  if (m >= 2.8 && m < 5.6) {
+    transitionLabel = '4 → 3 дневных сна';
+    expectedOldNaps = 4;
+    expectedNewNaps = 3;
+    gentleTip = 'Убирайте самый короткий вечерний «микро-сон», если он сдвигает ночной отбой, а на переходные дни укладывайте на ночь на 20–30 минут раньше.';
+  } else if (m >= 5.6 && m < 10.5) {
+    transitionLabel = '3 → 2 дневных сна';
+    expectedOldNaps = 3;
+    expectedNewNaps = 2;
+    gentleTip = 'В дни с двумя снами мягко вытягивайте утреннее и среднее окна бодрствования на +10–15 мин и используйте более ранний отбой, чтобы не копить перегул.';
+  } else if (m >= 10.5 && m < 20.0) {
+    transitionLabel = '2 → 1 дневной сон';
+    expectedOldNaps = 2;
+    expectedNewNaps = 1;
+    gentleTip = 'Если малыш упорно отказывается от второго сна, постепенно сдвигайте утренний сон к 11:30–12:30, чередуя 1-сонные и 2-сонные дни.';
+  } else if (m >= 24.0 && m <= 54.0) {
+    transitionLabel = '1 → 0 (отказ от тихого часа)';
+    expectedOldNaps = 1;
+    expectedNewNaps = 0;
+    gentleTip = 'В дни без дневного сна сохраняйте «тихое время» 30–40 мин с книжками и сдвигайте ночное укладывание раньше.';
+  }
+
+  const sleepLogs = (appState?.journalLogs || [])
+    .filter(l => l && l.type === 'sleep')
+    .map(l => {
+      const { start, end } = getBoundsForSleepLog(l);
+      return { raw: l, start, end, durMin: Math.round((end - start) / 60000) };
+    })
+    .filter(s => s.start > 0 && s.end > s.start);
+
+  const nowD = new Date(nowMs);
+  const todayMid = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate(), 0, 0, 0, 0).getTime();
+
+  const dailyStats = [];
+  for (let i = 1; i <= 14; i++) {
+    const dayStart = todayMid - i * 86400000;
+    const dayEnd = dayStart + 86400000;
+    const dayNaps = sleepLogs.filter(s => {
+      if (s.start < dayStart || s.start >= dayEnd) return false;
+      return !isNightSleepSegment(s.raw, s.start, s.end, appState);
+    });
+    const mergedNaps = mergeSleepIntervals(dayNaps.map(s => ({ start: s.start, end: s.end })))
+      .filter(iv => (iv.end - iv.start) >= 12 * 60000);
+
+    // Также учитываем ночные подъёмы/отбой этого дня
+    const dayNightSleeps = sleepLogs.filter(s => {
+      if (s.end < dayStart || s.start >= dayEnd + 6 * 3600000) return false;
+      return isNightSleepSegment(s.raw, s.start, s.end, appState);
+    });
+    if (mergedNaps.length === 0 && dayNightSleeps.length === 0) continue;
+
+    const wakeGaps = [];
+    for (let j = 1; j < mergedNaps.length; j++) {
+      const g = Math.round((mergedNaps[j].start - mergedNaps[j - 1].end) / 60000);
+      if (g >= 20 && g <= 480) wakeGaps.push(g);
+    }
+
+    // Поздний отбой относительно настроенной ночи
+    const eveningBed = dayNightSleeps.find(s => {
+      const bd = new Date(s.start);
+      const hm = bd.getHours() * 60 + bd.getMinutes();
+      return s.start >= dayStart + 12 * 3600000 && s.start < dayEnd + 6 * 3600000 && hm >= 12 * 60;
+    });
+    let lateBed = false;
+    if (eveningBed) {
+      const bd = new Date(eveningBed.start);
+      let bedMin = bd.getHours() * 60 + bd.getMinutes();
+      const targetMin = win.startMin < 12 * 60 ? win.startMin + 1440 : win.startMin;
+      if (bedMin < 12 * 60) bedMin += 1440;
+      if (bedMin - targetMin >= 30) lateBed = true;
+    }
+
+    const avgDayGap = wakeGaps.length ? Math.round(wakeGaps.reduce((a, b) => a + b, 0) / wakeGaps.length) : null;
+    dailyStats.push({
+      napCount: mergedNaps.length,
+      avgDayGap,
+      lateBed
+    });
+  }
+
+  if (!transitionLabel || dailyStats.length < 4) {
+    return {
+      applicable: Boolean(transitionLabel),
+      hasEnoughData: false,
+      transitionLabel: transitionLabel || 'Режим по возрасту',
+      readinessLevel: 'none',
+      readinessTitle: transitionLabel ? `Анализ перехода ${transitionLabel}` : 'Стабильный период без смены числа снов',
+      signals: [],
+      adviceText: transitionLabel
+        ? `Накоплено дней за 2 недели: ${dailyStats.length} из 4. Продолжайте отмечать сны — индикатор подскажет момент перехода на меньше снов.`
+        : 'Для текущего возраста резкая смена количества дневных снов обычно не требуется.',
+      avgNaps: dailyStats.length ? Number((dailyStats.reduce((a, d) => a + d.napCount, 0) / dailyStats.length).toFixed(1)) : null,
+      avgWakeMin: null
+    };
+  }
+
+  const avgNaps = Number((dailyStats.reduce((a, d) => a + d.napCount, 0) / dailyStats.length).toFixed(1));
+  const gapDays = dailyStats.filter(d => d.avgDayGap !== null);
+  const avgWakeMin = gapDays.length ? Math.round(gapDays.reduce((a, d) => a + d.avgDayGap, 0) / gapDays.length) : null;
+
+  const fewerNapDays = dailyStats.filter(d => d.napCount <= expectedNewNaps).length;
+  const lateBedDays = dailyStats.filter(d => d.lateBed).length;
+  const signals = [];
+
+  if (fewerNapDays >= Math.max(2, Math.floor(dailyStats.length * 0.35))) {
+    signals.push(`Уже в ${fewerNapDays} из ${dailyStats.length} дней получилось ≤ ${expectedNewNaps} дн. сн.`);
+  }
+  if (avgWakeMin !== null && avgWakeMin >= Math.round(norms.wakeWindowMin * 1.12)) {
+    signals.push(`Окна бодрствования вытянулись (в среднем ${formatMinutesHuman(avgWakeMin)} при норме ${formatMinutesHuman(norms.wakeWindowMin)}).`);
+  }
+  if (lateBedDays >= 3) {
+    signals.push(`Вечерний отбой всё чаще смещается позже ${win.startClock} (${lateBedDays} дн.).`);
+  }
+
+  let readinessLevel = 'none';
+  let readinessTitle = `Режим стабилен (${avgNaps} дн. сн. в день)`;
+  if (signals.length >= 2) {
+    readinessLevel = 'ready';
+    readinessTitle = `Малыш готов к переходу ${transitionLabel}`;
+  } else if (signals.length === 1) {
+    readinessLevel = 'early';
+    readinessTitle = `Первые признаки перехода ${transitionLabel}`;
+  }
+
+  return {
+    applicable: true,
+    hasEnoughData: true,
+    transitionLabel,
+    readinessLevel,
+    readinessTitle,
+    signals,
+    adviceText: signals.length > 0 ? gentleTip : `Сейчас количество снов (~${avgNaps}) соответствует возрасту — менять режим пока не нужно.`,
+    avgNaps,
+    avgWakeMin
+  };
+}
+
 export function renderSleepInsights() {
   const container = document.getElementById('advice-sleep-insights-container');
   if (!container) return;
@@ -366,6 +516,20 @@ export function renderSleepInsights() {
   `;
 
   if (records.length < 3) {
+    const trans = analyzeNapTransitionReadiness(appState);
+    const transEarlyHtml = trans.applicable ? `
+      <div class="rounded-2xl border p-3.5 space-y-1.5 ${trans.readinessLevel === 'ready'
+        ? 'bg-amber-50/85 dark:bg-amber-950/35 border-amber-200/80 dark:border-amber-800/60 text-amber-950 dark:text-amber-100'
+        : 'bg-warmgray/60 dark:bg-slate-800/60 border-stone-200/70 dark:border-slate-700 text-slate-800 dark:text-slate-200'}">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs font-extrabold">${escapeHtml(trans.readinessTitle)}</span>
+          <span class="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-white/75 dark:bg-slate-900/75 tabular-nums">${escapeHtml(trans.transitionLabel)}</span>
+        </div>
+        ${trans.signals.map(s => `<div class="text-[11px] opacity-90">• ${escapeHtml(s)}</div>`).join('')}
+        <p class="text-[11px] opacity-85 leading-relaxed">${escapeHtml(trans.adviceText)}</p>
+      </div>
+    ` : '';
+
     container.innerHTML = `
       <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-2xs">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -377,6 +541,7 @@ export function renderSleepInsights() {
         </div>
 
         ${regimeBadgeBarHtml}
+        ${transEarlyHtml}
 
         <div class="rounded-2xl border border-stone-200/70 dark:border-slate-800 bg-warmgray/50 dark:bg-slate-800/50 p-5 text-center space-y-2.5">
           <div class="font-display font-bold text-sm text-slate-800 dark:text-slate-100">
@@ -563,6 +728,31 @@ export function renderSleepInsights() {
         <div class="text-xs font-extrabold text-emerald-800 dark:text-emerald-200">Советы под ваш график ${escapeHtml(win.label)}</div>
         ${regimeAdviceLines.map(line => `<p class="text-[11px] text-emerald-900/90 dark:text-emerald-200/90 leading-relaxed">• ${escapeHtml(line)}</p>`).join('')}
       </div>
+
+      ${(() => {
+        const trans = analyzeNapTransitionReadiness(appState);
+        if (!trans.applicable) return '';
+        const boxCls = trans.readinessLevel === 'ready'
+          ? 'bg-amber-50/85 dark:bg-amber-950/35 border-amber-200/80 dark:border-amber-800/60 text-amber-950 dark:text-amber-100'
+          : trans.readinessLevel === 'early'
+            ? 'bg-sky-50/75 dark:bg-sky-950/30 border-sky-200/70 dark:border-sky-800/60 text-sky-950 dark:text-sky-100'
+            : 'bg-warmgray/60 dark:bg-slate-800/60 border-stone-200/70 dark:border-slate-700 text-slate-800 dark:text-slate-200';
+        const tagText = trans.readinessLevel === 'ready'
+          ? 'Пора переходить'
+          : trans.readinessLevel === 'early'
+            ? 'Признаки'
+            : trans.transitionLabel;
+        return `
+          <div class="rounded-2xl border p-3.5 space-y-1.5 ${boxCls}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-extrabold">${escapeHtml(trans.readinessTitle)}</span>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-white/75 dark:bg-slate-900/75 tabular-nums">${escapeHtml(tagText)}</span>
+            </div>
+            ${trans.signals.length > 0 ? trans.signals.map(s => `<div class="text-[11px] opacity-90">• ${escapeHtml(s)}</div>`).join('') : ''}
+            <p class="text-[11px] opacity-85 leading-relaxed">${escapeHtml(trans.adviceText)}</p>
+          </div>
+        `;
+      })()}
     </div>
 
     <div class="space-y-3">
@@ -640,6 +830,58 @@ export function toggleWeatherWind() {
   renderWardrobeHelper();
 }
 
+export async function fetchLocalWeatherByGeo() {
+  if (weatherGeoLoading) return;
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    showToast('Геолокация не поддерживается этим браузером');
+    return;
+  }
+  weatherGeoLoading = true;
+  renderWardrobeHelper();
+
+  try {
+    const pos = await new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(resolve, reject, {
+        enableHighAccuracy: false,
+        timeout: 10000,
+        maximumAge: 600000
+      });
+    });
+    const lat = pos.coords.latitude.toFixed(4);
+    const lon = pos.coords.longitude.toFixed(4);
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,wind_speed_10m,precipitation,weather_code&timezone=auto`;
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error('Weather API error');
+    const data = await resp.json();
+    const cur = data?.current;
+    if (!cur || typeof cur.temperature_2m !== 'number') {
+      throw new Error('Empty weather response');
+    }
+
+    const tempRound = Math.max(-25, Math.min(35, Math.round(cur.temperature_2m)));
+    const windKmh = Number(cur.wind_speed_10m) || 0;
+    const precipMm = Number(cur.precipitation) || 0;
+    weatherTempC = tempRound;
+    weatherWindy = windKmh >= 18 || precipMm > 0;
+    const windMs = Math.round((windKmh / 3.6) * 10) / 10;
+    weatherGeoStatus = `По вашей погоде (${formatClockHHMM(Date.now())}) · ветер ${windMs} м/с${precipMm > 0 ? ' · осадки' : ''}`;
+    triggerHaptic('success');
+    showToast(`Погода обновлена: ${tempRound > 0 ? `+${tempRound}` : tempRound} °C`);
+  } catch (err) {
+    const code = err?.code;
+    if (code === 1) {
+      showToast('Доступ к геолокации отклонён — выберите температуру вручную');
+    } else if (code === 3) {
+      showToast('Не удалось быстро получить координаты — попробуйте снова');
+    } else {
+      showToast('Не удалось загрузить погоду (проверьте интернет)');
+    }
+  } finally {
+    weatherGeoLoading = false;
+    renderWardrobeHelper();
+  }
+}
+
 export function toggleWardrobeSizeGuide() {
   showSizeGuideTable = !showSizeGuideTable;
   renderWardrobeHelper();
@@ -681,11 +923,19 @@ export function renderWardrobeHelper() {
   container.innerHTML = `
     <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-2xs">
       <div class="flex flex-wrap items-start justify-between gap-2">
-        <div>
+        <div class="min-w-0">
           <h2 class="font-display font-extrabold text-base sm:text-lg text-slate-900 dark:text-slate-100">Как одеть на прогулку по погоде</h2>
-          <p class="text-xs text-slate-500 dark:text-slate-400">Подбор слоёв с учётом температуры, ветра и активности</p>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            ${weatherGeoStatus ? escapeHtml(weatherGeoStatus) : 'Подбор слоёв с учётом температуры, ветра и активности'}
+          </p>
         </div>
-        <span class="font-display font-extrabold text-lg text-rose-500 tabular-nums">${tempDisplay}</span>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" onclick="fetchLocalWeatherByGeo()" ${weatherGeoLoading ? 'disabled' : ''} class="min-h-[36px] px-3 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60">
+            <svg class="w-3.5 h-3.5 shrink-0 ${weatherGeoLoading ? 'animate-spin' : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+            <span>${weatherGeoLoading ? 'Определяем...' : 'По моей погоде'}</span>
+          </button>
+          <span class="font-display font-extrabold text-lg text-rose-500 tabular-nums">${tempDisplay}</span>
+        </div>
       </div>
 
       <div class="space-y-3">

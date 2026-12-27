@@ -13,7 +13,8 @@ import {
   getNightSleepWindow,
   normalizeNightSleepWindow,
   parseClockHHMMToMinutes,
-  resolveActiveSleepTimerKind
+  resolveActiveSleepTimerKind,
+  computeDayScheduleForecast
 } from './state.js';
 import {
   escapeHtml,
@@ -55,6 +56,11 @@ export function renderHeaderBabyInfo() {
 
 export function toggleSleepDebtDetails() {
   store.sleepDebtExpanded = !store.sleepDebtExpanded;
+  renderHereAndNowWidget();
+}
+
+export function toggleScheduleForecast() {
+  store.scheduleForecastExpanded = !store.scheduleForecastExpanded;
   renderHereAndNowWidget();
 }
 
@@ -276,9 +282,12 @@ export function renderHereAndNowWidget() {
           <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
           <span class="font-display font-extrabold text-xs sm:text-sm uppercase tracking-wider text-slate-700 dark:text-slate-200">Здесь и сейчас</span>
         </div>
-        <div class="flex items-center gap-1.5">
+        <div class="flex flex-wrap items-center gap-1.5">
           ${debtBadgeHtml}
-          <button type="button" onclick="toggleSleepDebtDetails()" class="px-2.5 py-1 rounded-xl bg-warmgray dark:bg-slate-800 hover:bg-stone-200/80 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 transition">
+          <button type="button" onclick="toggleScheduleForecast()" class="px-2.5 py-1 rounded-xl ${store.scheduleForecastExpanded ? 'bg-indigo-500 text-white' : 'bg-warmgray dark:bg-slate-800 hover:bg-stone-200/80 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300'} text-[11px] font-bold transition cursor-pointer">
+            План дня
+          </button>
+          <button type="button" onclick="toggleSleepDebtDetails()" class="px-2.5 py-1 rounded-xl bg-warmgray dark:bg-slate-800 hover:bg-stone-200/80 dark:hover:bg-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 transition cursor-pointer">
             ${store.sleepDebtExpanded ? 'Скрыть 7 дн.' : 'Сон 7 дн.'}
           </button>
         </div>
@@ -311,6 +320,53 @@ export function renderHereAndNowWidget() {
       ` : ''}
 
       ${noticesHtml}
+      ${(() => {
+        const forecast = computeDayScheduleForecast(appState, Date.now());
+        if (!forecast.events.length) return '';
+        const previewItems = forecast.events.slice(0, 3);
+        const badgeStyle = (kind) => {
+          if (kind === 'feeding') return 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200/70 dark:border-rose-800/60';
+          if (kind === 'bedtime' || kind === 'ritual') return 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200/70 dark:border-amber-800/60';
+          return 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200/70 dark:border-indigo-800/60';
+        };
+
+        if (!store.scheduleForecastExpanded) {
+          return `
+            <div onclick="toggleScheduleForecast()" class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-warmgray/60 dark:bg-slate-800/60 border border-stone-200/70 dark:border-slate-700/80 cursor-pointer hover:border-indigo-300 transition">
+              <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0">
+                <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 shrink-0">Далее:</span>
+                ${previewItems.map(ev => `
+                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold tabular-nums shrink-0 ${badgeStyle(ev.kind)}">
+                    <span class="font-extrabold">${formatClockHHMM(ev.timeMs)}</span>
+                    <span class="truncate max-w-[110px]">${escapeHtml(ev.kind === 'feeding' ? 'Кормление' : ev.kind === 'bedtime' ? 'На ночь' : ev.kind === 'wake_up' ? 'Пробужд.' : ev.kind === 'ritual' ? 'Ритуал' : 'Сон')}</span>
+                  </span>
+                `).join('')}
+              </div>
+              <span class="text-[10px] font-bold text-indigo-600 dark:text-indigo-300 shrink-0">Весь план</span>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="pt-2.5 border-t border-stone-100 dark:border-slate-800 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span class="font-bold text-slate-700 dark:text-slate-200">Прогноз на остаток дня (пересчитывается автоматически)</span>
+              <span class="text-slate-400 tabular-nums">Отбой: ${escapeHtml(forecast.bedtimeClock)}</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              ${forecast.events.map(ev => `
+                <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs ${badgeStyle(ev.kind)}">
+                  <div class="min-w-0">
+                    <div class="font-bold truncate">${escapeHtml(ev.title)}</div>
+                    <div class="text-[10px] opacity-80 truncate">${escapeHtml(ev.subtitle)}</div>
+                  </div>
+                  <span class="font-display font-extrabold text-sm tabular-nums shrink-0">${ev.isLive && ev.kind === 'bedtime' ? 'сейчас' : formatClockHHMM(ev.timeMs)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      })()}
       ${breakdownHtml}
     </div>
   `;

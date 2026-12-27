@@ -1379,8 +1379,9 @@ export const store = {
   initialCloudSyncDone: true,
   tempGenderSelection: 'girl',
   tempToothSymptoms: [],
-  activeTab: 'development',
+  activeTab: 'journal',
   sleepDebtExpanded: false,
+  scheduleForecastExpanded: false,
   selectedJournalDateIso: getTodayIso(),
   inMemoryAccountsCache: new Map()
 };
@@ -1774,5 +1775,214 @@ export function computeHereAndNowMetrics() {
     sleepDebtMin,
     overfatigueCount,
     daysBreakdown
+  };
+}
+
+export function computeDayScheduleForecast(appState = store.appState, nowMs = Date.now()) {
+  const win = getNightSleepWindow(appState);
+  const age = calculateBabyAge(appState?.babyDob);
+  const m = age.monthsFloat;
+
+  let norms;
+  if (m < 1) {
+    norms = { feedIntervalMin: 150, wakeWindowMin: 50, shortNapThresholdMin: 35, napShortenMin: 15, typicalNapMin: 55 };
+  } else if (m < 3) {
+    norms = { feedIntervalMin: 180, wakeWindowMin: 75, shortNapThresholdMin: 40, napShortenMin: 15, typicalNapMin: 60 };
+  } else if (m < 6) {
+    norms = { feedIntervalMin: 210, wakeWindowMin: 115, shortNapThresholdMin: 45, napShortenMin: 20, typicalNapMin: 60 };
+  } else if (m < 9) {
+    norms = { feedIntervalMin: 240, wakeWindowMin: 165, shortNapThresholdMin: 45, napShortenMin: 20, typicalNapMin: 70 };
+  } else if (m < 14) {
+    norms = { feedIntervalMin: 240, wakeWindowMin: 210, shortNapThresholdMin: 50, napShortenMin: 20, typicalNapMin: 75 };
+  } else if (m < 24) {
+    norms = { feedIntervalMin: 270, wakeWindowMin: 300, shortNapThresholdMin: 60, napShortenMin: 20, typicalNapMin: 85 };
+  } else {
+    norms = { feedIntervalMin: 300, wakeWindowMin: 390, shortNapThresholdMin: 60, napShortenMin: 20, typicalNapMin: 80 };
+  }
+
+  const nowDate = new Date(nowMs);
+  const curMinOfDay = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const dayMidnight = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate(), 0, 0, 0, 0).getTime();
+
+  // Целевое ближайшее время ночного отбоя (учитывает пользовательские границы ночи, включая отбой после полуночи)
+  let tonightBedtimeMs = dayMidnight + win.startMin * 60000;
+  if (win.startMin < 12 * 60 && curMinOfDay >= win.endMin) {
+    tonightBedtimeMs += 86400000;
+  } else if (tonightBedtimeMs <= nowMs - 45 * 60000) {
+    tonightBedtimeMs += 86400000;
+  }
+
+  const sortedLogs = [...(appState?.journalLogs || [])].sort(
+    (a, b) => (b.endTime || b.startTime || 0) - (a.endTime || a.startTime || 0)
+  );
+
+  // Вычисляем среднюю длительность дневных снов за последние 14 дней для более точного прогноза
+  const twoWeeksAgo = nowMs - 14 * 86400000;
+  const recentDayNapsMin = [];
+  for (const l of sortedLogs) {
+    if (!l || l.type !== 'sleep') continue;
+    const s = Number(l.startTime) || 0;
+    if (!s || s < twoWeeksAgo) continue;
+    const e = Math.max(s, Number(l.endTime) || (s + (Number(l.durationMin) || 0) * 60000));
+    const dur = Math.round((e - s) / 60000);
+    if (dur < 15 || dur > 240) continue;
+    if (resolveSleepLogKind(l, s, e, appState) === 'day') {
+      recentDayNapsMin.push(dur);
+    }
+  }
+  const avgNapMin = recentDayNapsMin.length >= 3
+    ? Math.round(recentDayNapsMin.reduce((a, b) => a + b, 0) / recentDayNapsMin.length)
+    : norms.typicalNapMin;
+
+  const events = [];
+
+  // 1. Сны до конца дня
+  const sleepTimer = appState?.timers?.sleep;
+  const sleepActive = Boolean(sleepTimer?.active && sleepTimer.startTime);
+  const activeKind = sleepActive ? resolveActiveSleepTimerKind(sleepTimer, appState) : 'day';
+  let cursorWakeMs = null;
+
+  if (sleepActive) {
+    if (activeKind === 'night') {
+      events.push({
+        kind: 'bedtime',
+        timeMs: sleepTimer.startTime,
+        endTimeMs: null,
+        title: 'Ночной сон идёт',
+        subtitle: `Подъём по графику около ${win.endClock}`,
+        isLive: true
+      });
+    } else {
+      const estEnd = Math.max(nowMs + 10 * 60000, sleepTimer.startTime + avgNapMin * 60000);
+      events.push({
+        kind: 'wake_up',
+        timeMs: estEnd,
+        endTimeMs: null,
+        title: 'Пробуждение после сна',
+        subtitle: `Ориентир длит. ~${avgNapMin} мин`,
+        isLive: true
+      });
+      cursorWakeMs = estEnd;
+    }
+  } else {
+    const lastSleep = sortedLogs.find(l => l && l.type === 'sleep');
+    let firstWwMin = norms.wakeWindowMin;
+    if (lastSleep) {
+      const wakeTs = lastSleep.endTime || lastSleep.startTime;
+      const lastDur = Number(lastSleep.durationMin) || Math.round(((lastSleep.endTime || wakeTs) - (lastSleep.startTime || wakeTs)) / 60000);
+      const wasDay = resolveSleepLogKind(lastSleep, lastSleep.startTime || wakeTs, lastSleep.endTime || wakeTs, appState) === 'day';
+      if (wasDay && lastDur > 0 && lastDur < norms.shortNapThresholdMin) {
+        firstWwMin = Math.max(30, norms.wakeWindowMin - norms.napShortenMin);
+      }
+      cursorWakeMs = wakeTs;
+    } else {
+      cursorWakeMs = nowMs;
+    }
+
+    const firstNapStart = Math.max(nowMs, cursorWakeMs + firstWwMin * 60000);
+    const minBufferBeforeBed = Math.max(55, Math.round(norms.wakeWindowMin * 0.65));
+
+    let stepCursor = firstNapStart;
+    let napIdx = 1;
+    while (napIdx <= 4 && stepCursor + avgNapMin * 60000 + minBufferBeforeBed * 60000 <= tonightBedtimeMs) {
+      const napEnd = stepCursor + avgNapMin * 60000;
+      events.push({
+        kind: 'nap',
+        timeMs: stepCursor,
+        endTimeMs: napEnd,
+        title: napIdx === 1 ? 'Ближайший дневной сон' : `Дневной сон`,
+        subtitle: `~${avgNapMin} мин • подъём ~${formatClockMinutes(new Date(napEnd).getHours() * 60 + new Date(napEnd).getMinutes())}`,
+        isLive: false
+      });
+      stepCursor = napEnd + norms.wakeWindowMin * 60000;
+      napIdx++;
+    }
+    cursorWakeMs = stepCursor - norms.wakeWindowMin * 60000;
+  }
+
+  // Если сейчас не идёт ночной сон — планируем дневные сны после текущего (если активен) и отбой на ночь
+  if (sleepActive && activeKind === 'day' && cursorWakeMs) {
+    const minBufferBeforeBed = Math.max(55, Math.round(norms.wakeWindowMin * 0.65));
+    let stepCursor = cursorWakeMs + norms.wakeWindowMin * 60000;
+    let napIdx = 1;
+    while (napIdx <= 3 && stepCursor + avgNapMin * 60000 + minBufferBeforeBed * 60000 <= tonightBedtimeMs) {
+      const napEnd = stepCursor + avgNapMin * 60000;
+      events.push({
+        kind: 'nap',
+        timeMs: stepCursor,
+        endTimeMs: napEnd,
+        title: 'Следующий дневной сон',
+        subtitle: `~${avgNapMin} мин`,
+        isLive: false
+      });
+      stepCursor = napEnd + norms.wakeWindowMin * 60000;
+      napIdx++;
+    }
+  }
+
+  if (!(sleepActive && activeKind === 'night')) {
+    const adjustedBedMs = tonightBedtimeMs;
+    const ritualMs = adjustedBedMs - 25 * 60000;
+    if (ritualMs > nowMs && ritualMs < adjustedBedMs) {
+      events.push({
+        kind: 'ritual',
+        timeMs: ritualMs,
+        endTimeMs: null,
+        title: 'Спокойный ритуал перед сном',
+        subtitle: 'Приглушить свет, купание',
+        isLive: false
+      });
+    }
+    events.push({
+      kind: 'bedtime',
+      timeMs: adjustedBedMs,
+      endTimeMs: null,
+      title: 'Укладывание на ночь',
+      subtitle: `Ночь по графику ${win.label}`,
+      isLive: false
+    });
+  }
+
+  // 2. Предстоящие кормления до ночного сна (+1ч)
+  const feedTimer = appState?.timers?.feeding;
+  const feedActive = Boolean(feedTimer?.active && feedTimer.startTime);
+  const lastFeedLog = sortedLogs.find(l => l && (l.type === 'feeding' || l.type === 'feeding_solids'));
+  let nextFeedMs = null;
+
+  if (feedActive) {
+    nextFeedMs = feedTimer.startTime + norms.feedIntervalMin * 60000;
+  } else if (lastFeedLog) {
+    const refTs = lastFeedLog.endTime || lastFeedLog.startTime;
+    nextFeedMs = Math.max(nowMs, refTs + norms.feedIntervalMin * 60000);
+  }
+
+  if (nextFeedMs) {
+    let fCursor = nextFeedMs;
+    let fCount = 0;
+    const feedHorizonMs = tonightBedtimeMs + 45 * 60000;
+    while (fCursor <= feedHorizonMs && fCount < 4) {
+      events.push({
+        kind: 'feeding',
+        timeMs: fCursor,
+        endTimeMs: null,
+        title: fCount === 0 ? 'Ближайшее кормление' : 'Кормление',
+        subtitle: `Интервал ~${Math.round(norms.feedIntervalMin / 60 * 10) / 10} ч`,
+        isLive: false
+      });
+      fCursor += norms.feedIntervalMin * 60000;
+      fCount++;
+    }
+  }
+
+  events.sort((a, b) => a.timeMs - b.timeMs);
+
+  return {
+    events: events.slice(0, 10),
+    bedtimeMs: tonightBedtimeMs,
+    bedtimeClock: win.startClock,
+    windowLabel: win.label,
+    avgNapMin,
+    feedIntervalMin: norms.feedIntervalMin,
+    wakeWindowMin: norms.wakeWindowMin
   };
 }

@@ -261,7 +261,7 @@
     <div id="here-and-now-widget" class="hidden"></div>
 
     <!-- ==================== ВКЛАДКА 1: РАЗВИТИЕ (1–260 НЕДЕЛЬ) ==================== -->
-    <section id="tab-development" class="tab-section space-y-4 animate-fade-in">
+    <section id="tab-development" class="tab-section hidden space-y-4 animate-fade-in">
       <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-4 space-y-3 shadow-2xs">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
@@ -287,7 +287,7 @@
     </section>
 
     <!-- ==================== ВКЛАДКА 2: ЖУРНАЛ И 24-ЧАСОВАЯ АНАЛИТИКА ==================== -->
-    <section id="tab-journal" class="tab-section hidden space-y-4 animate-fade-in">
+    <section id="tab-journal" class="tab-section space-y-4 animate-fade-in">
       <!-- Предложение завершить грудное кормление по возрасту -->
       <div id="breastfeeding-wean-prompt" class="hidden"></div>
 
@@ -558,7 +558,7 @@
 
     <!-- ==================== ВКЛАДКА 3: ЗДОРОВЬЕ (ЗУБЫ И ПРИВИВКИ) ==================== -->
     <section id="tab-health" class="tab-section hidden space-y-4 animate-fade-in">
-      <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-4 sm:p-6 space-y-4 shadow-2xs">
+      <div id="health-teeth-card" class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-4 sm:p-6 space-y-4 shadow-2xs">
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2 class="font-display font-extrabold text-base sm:text-lg text-slate-900 dark:text-slate-100">Зубная карта (20 молочных зубов)</h2>
@@ -584,10 +584,16 @@
             </div>
             <p class="text-xs text-slate-500 dark:text-slate-400">Национальный календарь вакцинации по дате рождения малыша</p>
           </div>
-          <div class="flex items-center gap-1 bg-warmgray dark:bg-slate-800 p-1 rounded-xl">
-            <button type="button" onclick="setVaccineFilter('all')" data-vac-filter="all" class="vac-filter-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs">Все</button>
-            <button type="button" onclick="setVaccineFilter('pending')" data-vac-filter="pending" class="vac-filter-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-500 dark:text-slate-400">План</button>
-            <button type="button" onclick="setVaccineFilter('done')" data-vac-filter="done" class="vac-filter-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-500 dark:text-slate-400">Готово</button>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" onclick="exportHealthCalendarIcs()" title="Выгрузить предстоящие прививки и визиты в Apple / Google Календарь" class="px-2.5 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-950/50 hover:bg-sky-100 dark:hover:bg-sky-900/60 border border-sky-200/80 dark:border-sky-800/60 text-sky-700 dark:text-sky-300 text-xs font-bold flex items-center gap-1 transition cursor-pointer">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M12 14v4M10 16h4"/></svg>
+              <span>В календарь (.ics)</span>
+            </button>
+            <div class="flex items-center gap-1 bg-warmgray dark:bg-slate-800 p-1 rounded-xl">
+              <button type="button" onclick="setVaccineFilter('all')" data-vac-filter="all" class="vac-filter-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs">Все</button>
+              <button type="button" onclick="setVaccineFilter('pending')" data-vac-filter="pending" class="vac-filter-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-500 dark:text-slate-400">План</button>
+              <button type="button" onclick="setVaccineFilter('done')" data-vac-filter="done" class="vac-filter-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-500 dark:text-slate-400">Готово</button>
+            </div>
           </div>
         </div>
 
@@ -604,10 +610,15 @@
             </div>
             <p class="text-xs text-slate-500 dark:text-slate-400">Плановые медосмотры 0–5 лет, чек-листы специалистов, вопросы врачу и личные записи</p>
           </div>
-          <button type="button" onclick="openCustomVisitModal()" class="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition flex items-center gap-1.5 shrink-0 shadow-2xs">
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-            <span>Добавить визит</span>
-          </button>
+          <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button type="button" onclick="exportHealthCalendarIcs()" class="px-3 py-2 rounded-xl bg-warmgray dark:bg-slate-800 hover:bg-stone-200/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition cursor-pointer">
+              Экспорт .ics
+            </button>
+            <button type="button" onclick="openCustomVisitModal()" class="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-2xs">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              <span>Добавить визит</span>
+            </button>
+          </div>
         </div>
 
         <div id="doctors-next-banner"></div>
@@ -668,6 +679,9 @@
 
         <div id="growth-records-list" class="divide-y divide-stone-100 dark:divide-slate-800"></div>
       </div>
+
+      <!-- Аналитика объёма бутылочек/молока и баланса груди -->
+      <div id="growth-feeding-analytics-card"></div>
     </section>
 
     <!-- ==================== ВКЛАДКА 5: СОВЕТЫ ПО ВОСПИТАНИЮ И SOS ==================== -->
@@ -678,6 +692,9 @@
         </button>
         <button type="button" data-advice-subtab="exercises" onclick="setAdviceSubtab('exercises')" class="advice-subtab-btn min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-warmgray dark:hover:bg-slate-800 transition shrink-0 whitespace-nowrap cursor-pointer">
           Упражнения
+        </button>
+        <button type="button" data-advice-subtab="vision" onclick="setAdviceSubtab('vision')" class="advice-subtab-btn min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-warmgray dark:hover:bg-slate-800 transition shrink-0 whitespace-nowrap cursor-pointer">
+          Зрение малыша
         </button>
         <button type="button" data-advice-subtab="safety" onclick="setAdviceSubtab('safety')" class="advice-subtab-btn min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-warmgray dark:hover:bg-slate-800 transition shrink-0 whitespace-nowrap cursor-pointer">
           Безопасность дома
@@ -731,6 +748,10 @@
         <div id="daily-exercises-container" class="space-y-4"></div>
       </div>
 
+      <div id="advice-subtab-vision" class="hidden space-y-4">
+        <div id="advice-vision-container" class="space-y-4"></div>
+      </div>
+
       <div id="advice-subtab-safety" class="hidden space-y-4">
         <div id="advice-safety-container" class="space-y-4"></div>
       </div>
@@ -759,6 +780,9 @@
 
       <!-- Матрица прикорма: Первые 100 продуктов и аллергены -->
       <div id="solids-matrix-summary-card"></div>
+
+      <!-- Итоговая открытка месяца (PNG) -->
+      <div id="diary-monthly-recap-card"></div>
 
       <div class="bg-white dark:bg-slate-900 rounded-3xl border border-stone-200/70 dark:border-slate-800 p-4 sm:p-6 space-y-4 shadow-2xs">
         <div>
@@ -971,6 +995,21 @@
             <svg class="w-4 h-4 text-rose-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
             <span id="profile-pwa-install-label">Установить на экран «Домой»</span>
           </button>
+        </div>
+
+        <div class="rounded-2xl bg-warmgray/70 dark:bg-slate-800/70 border border-stone-200/70 dark:border-slate-700 p-3.5 space-y-2">
+          <div class="text-xs font-bold text-slate-800 dark:text-slate-100">Экспорт и резервная копия данных</div>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+            Выгрузите таблицу событий для врача или сохраните полный архив профиля на устройство.
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button type="button" onclick="exportJournalCsv()" class="min-h-[38px] py-2 px-3 rounded-xl bg-white dark:bg-slate-700 hover:bg-sky-50 dark:hover:bg-sky-950/40 border border-stone-200 dark:border-slate-600 text-xs font-bold text-slate-800 dark:text-slate-100 transition cursor-pointer">
+              Журнал в таблицу (.csv)
+            </button>
+            <button type="button" onclick="exportAccountBackupJson()" class="min-h-[38px] py-2 px-3 rounded-xl bg-white dark:bg-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-stone-200 dark:border-slate-600 text-xs font-bold text-slate-800 dark:text-slate-100 transition cursor-pointer">
+              Полный архив (.json)
+            </button>
+          </div>
         </div>
 
         <div class="pt-1 flex gap-2">
