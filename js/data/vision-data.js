@@ -4,7 +4,12 @@ export const VISION_SCENES = [
   {
     id: 'face',
     label: 'Лицо мамы рядом',
-    src: '/src/assets/images/vision_scene_face_1798370044593.jpg',
+    src: './assets/vision/vision_scene_face.jpg',
+    fallbackSrcs: [
+      '/assets/vision/vision_scene_face.jpg',
+      './src/assets/images/vision_scene_face_1798370044593.jpg',
+      '/src/assets/images/vision_scene_face_1798370044593.jpg'
+    ],
     alt: 'Мама улыбается малышу рядом и держит чёрно-белую погремушку и красное кольцо',
     defaultDistanceCm: 25,
     caption: 'Крупный план: черты лица, контрастная погремушка и красное колечко'
@@ -12,7 +17,12 @@ export const VISION_SCENES = [
   {
     id: 'room',
     label: 'Комната и игрушки',
-    src: '/src/assets/images/vision_scene_room_1798370045538.jpg',
+    src: './assets/vision/vision_scene_room.jpg',
+    fallbackSrcs: [
+      '/assets/vision/vision_scene_room.jpg',
+      './src/assets/images/vision_scene_room_1798370045538.jpg',
+      '/src/assets/images/vision_scene_room_1798370045538.jpg'
+    ],
     alt: 'Солнечная детская с радужными кубиками, жёлтой уткой, зелёным растением и мамой на коврике',
     defaultDistanceCm: 95,
     caption: 'Пространство детской: цвета радуги, игрушки на коврике и мама дальше'

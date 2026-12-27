@@ -32,11 +32,13 @@ function clampChannel(v) {
   return v < 0 ? 0 : v > 255 ? 255 : v;
 }
 
-function drawSimulatedCanvas(canvas, img, params) {
-  if (!canvas || !img || !img.naturalWidth || !img.naturalHeight) return;
+function drawSimulatedCanvas(canvas, img, params, customSource = null) {
+  const srcWidth = customSource ? customSource.width : (img?.naturalWidth || 0);
+  const srcHeight = customSource ? customSource.height : (img?.naturalHeight || 0);
+  if (!canvas || !srcWidth || !srcHeight) return;
 
-  const targetW = Math.min(640, img.naturalWidth);
-  const targetH = Math.max(120, Math.round((img.naturalHeight / img.naturalWidth) * targetW));
+  const targetW = Math.min(640, srcWidth);
+  const targetH = Math.max(120, Math.round((srcHeight / srcWidth) * targetW));
   if (canvas.width !== targetW || canvas.height !== targetH) {
     canvas.width = targetW;
     canvas.height = targetH;
@@ -45,13 +47,14 @@ function drawSimulatedCanvas(canvas, img, params) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
 
-  let baseData = scenePixelCache.get(img.src);
+  const cacheKey = img?.src || `custom:${targetW}x${targetH}`;
+  let baseData = scenePixelCache.get(cacheKey);
   if (!baseData || baseData.width !== targetW || baseData.height !== targetH) {
     ctx.clearRect(0, 0, targetW, targetH);
-    ctx.drawImage(img, 0, 0, targetW, targetH);
+    ctx.drawImage(customSource || img, 0, 0, targetW, targetH);
     try {
       baseData = ctx.getImageData(0, 0, targetW, targetH);
-      scenePixelCache.set(img.src, baseData);
+      scenePixelCache.set(cacheKey, baseData);
     } catch (_) {
       return;
     }
@@ -90,21 +93,172 @@ function drawSimulatedCanvas(canvas, img, params) {
   ctx.putImageData(outImg, 0, 0);
 }
 
+function drawProceduralFallbackScene(sceneId, canvas) {
+  if (!canvas) return null;
+  const w = 640;
+  const h = 480;
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#FDF5EC');
+  bg.addColorStop(1, '#EFE5D6');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  if (sceneId === 'face') {
+    // Тёплый портрет улыбающейся мамы с чёрно-белой погремушкой и красным кольцом
+    ctx.fillStyle = '#E6B89C';
+    ctx.beginPath();
+    ctx.arc(320, 225, 118, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Волосы
+    ctx.fillStyle = '#4A3428';
+    ctx.beginPath();
+    ctx.arc(320, 180, 122, Math.PI, Math.PI * 2);
+    ctx.fill();
+
+    // Глаза
+    ctx.fillStyle = '#2B1F1B';
+    ctx.beginPath();
+    ctx.arc(276, 212, 11, 0, Math.PI * 2);
+    ctx.arc(364, 212, 11, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Улыбка
+    ctx.strokeStyle = '#B84A44';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(320, 245, 42, 0.2, Math.PI - 0.2);
+    ctx.stroke();
+
+    // Чёрно-белая контрастная погремушка
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(140, 275, 46, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(102, 258, 76, 12);
+    ctx.fillRect(102, 282, 76, 12);
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(140, 275, 46, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Яркое красное кольцо
+    ctx.strokeStyle = '#DC2626';
+    ctx.lineWidth = 22;
+    ctx.beginPath();
+    ctx.arc(500, 275, 38, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    // Детская комната: радуга, жёлтая утка и зелёное растение
+    const colors = ['#DC2626', '#F97316', '#EAB308', '#16A34A', '#2563EB'];
+    colors.forEach((col, idx) => {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 18;
+      ctx.beginPath();
+      ctx.arc(210, 360, 125 - idx * 20, Math.PI, Math.PI * 2);
+      ctx.stroke();
+    });
+
+    // Жёлтая утка
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath();
+    ctx.arc(415, 330, 50, 0, Math.PI * 2);
+    ctx.arc(385, 282, 30, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#F97316';
+    ctx.beginPath();
+    ctx.ellipse(354, 288, 16, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Зелёный лист слева
+    ctx.fillStyle = '#15803D';
+    ctx.beginPath();
+    ctx.ellipse(105, 160, 48, 72, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Силуэт родителя справа
+    ctx.fillStyle = '#D99B78';
+    ctx.beginPath();
+    ctx.arc(505, 145, 42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#9A3412';
+    ctx.beginPath();
+    ctx.roundRect(450, 195, 110, 130, 28);
+    ctx.fill();
+  }
+
+  return canvas;
+}
+
+function loadSceneImageWithFallback(scene, onSuccess, onAllFailed) {
+  const candidates = [scene.src, ...(Array.isArray(scene.fallbackSrcs) ? scene.fallbackSrcs : [])]
+    .filter((u, idx, arr) => u && arr.indexOf(u) === idx);
+
+  let idx = 0;
+  const tryNext = () => {
+    if (idx >= candidates.length) {
+      if (typeof onAllFailed === 'function') onAllFailed();
+      return;
+    }
+    const url = candidates[idx++];
+    const img = new Image();
+    img.onload = () => {
+      if (img.naturalWidth > 0) {
+        onSuccess(img, url);
+      } else {
+        tryNext();
+      }
+    };
+    img.onerror = () => tryNext();
+    img.src = url;
+  };
+  tryNext();
+}
+
 function hydrateVisionSimulationCanvas(scene, params) {
   const canvas = document.getElementById('baby-vision-sim-canvas');
   const fallbackImg = document.getElementById('baby-vision-sim-fallback');
+  const adultImg = document.getElementById('baby-vision-adult-img');
+  const adultCanvas = document.getElementById('baby-vision-adult-canvas');
   if (!canvas) return;
 
-  const img = new Image();
-  img.onload = () => {
-    drawSimulatedCanvas(canvas, img, params);
-    canvas.classList.remove('hidden');
-    if (fallbackImg) fallbackImg.classList.add('hidden');
-  };
-  img.onerror = () => {
-    canvas.classList.add('hidden');
-  };
-  img.src = scene.src;
+  loadSceneImageWithFallback(
+    scene,
+    (img, resolvedUrl) => {
+      if (adultImg) {
+        if (adultImg.getAttribute('src') !== resolvedUrl) {
+          adultImg.src = resolvedUrl;
+        }
+        adultImg.classList.remove('hidden', 'opacity-0');
+      }
+      if (adultCanvas) adultCanvas.classList.add('hidden');
+      drawSimulatedCanvas(canvas, img, params);
+      canvas.classList.remove('hidden');
+      if (fallbackImg) fallbackImg.classList.add('hidden');
+    },
+    () => {
+      // Если ни один URL не загрузился (например, офлайн без кэша), рисуем процедурную сцену
+      const offCanvas = document.createElement('canvas');
+      if (drawProceduralFallbackScene(scene.id, offCanvas)) {
+        if (adultCanvas) {
+          drawProceduralFallbackScene(scene.id, adultCanvas);
+          adultCanvas.classList.remove('hidden');
+        }
+        if (adultImg) adultImg.classList.add('hidden');
+        drawSimulatedCanvas(canvas, { naturalWidth: offCanvas.width, naturalHeight: offCanvas.height, src: `procedural:${scene.id}` }, params, offCanvas);
+        canvas.classList.remove('hidden');
+        if (fallbackImg) fallbackImg.classList.add('hidden');
+      }
+    }
+  );
 }
 
 export function setVisionStage(stageId) {
@@ -366,7 +520,8 @@ export function renderBabyVisionHelper() {
             <span class="text-[11px] text-slate-400">100% цвета и резкости</span>
           </div>
           <div class="relative aspect-[4/3] w-full rounded-2xl overflow-hidden bg-stone-100 dark:bg-slate-800 border border-stone-200/70 dark:border-slate-700">
-            <img src="${escapeHtml(scene.src)}" alt="${escapeHtml(scene.alt)}" referrerpolicy="no-referrer" class="w-full h-full object-cover" />
+            <img id="baby-vision-adult-img" src="${escapeHtml(scene.src)}" alt="${escapeHtml(scene.alt)}" onload="this.classList.remove('opacity-0')" onerror="this.classList.add('opacity-0')" class="w-full h-full object-cover" />
+            <canvas id="baby-vision-adult-canvas" class="hidden w-full h-full object-cover"></canvas>
           </div>
         </div>
 
@@ -379,7 +534,7 @@ export function renderBabyVisionHelper() {
           </div>
           <div class="relative aspect-[4/3] w-full rounded-2xl overflow-hidden bg-stone-200 dark:bg-slate-800 border border-stone-200/70 dark:border-slate-700">
             <canvas id="baby-vision-sim-canvas" class="hidden w-full h-full object-cover scale-[1.07] transition-all duration-150" style="filter:${cssBlurFilter};"></canvas>
-            <img id="baby-vision-sim-fallback" src="${escapeHtml(scene.src)}" alt="Симуляция зрения малыша: ${escapeHtml(stage.title)}" referrerpolicy="no-referrer" class="w-full h-full object-cover scale-[1.07] transition-all duration-150" style="filter:${fallbackCssFilter};" />
+            <img id="baby-vision-sim-fallback" src="${escapeHtml(scene.src)}" alt="Симуляция зрения малыша: ${escapeHtml(stage.title)}" onload="this.classList.remove('opacity-0')" onerror="this.classList.add('opacity-0')" class="w-full h-full object-cover scale-[1.07] transition-all duration-150" style="filter:${fallbackCssFilter};" />
             <div class="absolute inset-x-0 bottom-0 px-3 py-2 bg-gradient-to-t from-black/80 via-black/45 to-transparent text-white text-[11px] leading-snug flex items-center justify-between gap-2">
               <span id="vision-overlay-focus-text" class="font-semibold">${escapeHtml(focusBadgeText)}</span>
               <span class="opacity-85 shrink-0 tabular-nums">${escapeHtml(stage.acuityLabel)}</span>
