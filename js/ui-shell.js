@@ -13,9 +13,9 @@ import {
   getNightSleepWindow,
   normalizeNightSleepWindow,
   parseClockHHMMToMinutes,
-  resolveActiveSleepTimerKind,
-  computeDayScheduleForecast
+  resolveActiveSleepTimerKind
 } from './state.js';
+import { computeDayScheduleForecast } from './day-plan.js';
 import {
   escapeHtml,
   getTodayIso,
@@ -62,6 +62,235 @@ export function toggleSleepDebtDetails() {
 export function toggleScheduleForecast() {
   store.scheduleForecastExpanded = !store.scheduleForecastExpanded;
   renderHereAndNowWidget();
+}
+
+let lastRenderedPlanEvents = new Map();
+
+function getPlanEventCardStyle(kind, status) {
+  if (status === 'cancelled_doctor') {
+    return 'bg-stone-50/90 dark:bg-slate-800/45 text-slate-500 dark:text-slate-400 border-dashed border-stone-300 dark:border-slate-700 hover:border-stone-400 dark:hover:border-slate-500';
+  }
+  if (status === 'done') {
+    return 'bg-stone-50/80 dark:bg-slate-800/50 text-slate-600 dark:text-slate-300 border-stone-200/80 dark:border-slate-700/80 hover:border-stone-300 dark:hover:border-slate-600';
+  }
+  if (kind === 'doctor') {
+    return 'bg-fuchsia-50/85 dark:bg-fuchsia-950/35 text-fuchsia-900 dark:text-fuchsia-200 border-fuchsia-200/80 dark:border-fuchsia-800/60 hover:border-fuchsia-300 dark:hover:border-fuchsia-700';
+  }
+  if (kind === 'feeding') {
+    return 'bg-rose-50/85 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200 border-rose-200/80 dark:border-rose-800/60 hover:border-rose-300 dark:hover:border-rose-700';
+  }
+  if (kind === 'walk') {
+    return 'bg-emerald-50/85 dark:bg-emerald-950/35 text-emerald-900 dark:text-emerald-200 border-emerald-200/80 dark:border-emerald-800/60 hover:border-emerald-300 dark:hover:border-emerald-700';
+  }
+  if (kind === 'bath') {
+    return 'bg-sky-50/85 dark:bg-sky-950/35 text-sky-900 dark:text-sky-200 border-sky-200/80 dark:border-sky-800/60 hover:border-sky-300 dark:hover:border-sky-700';
+  }
+  if (kind === 'bedtime' || kind === 'ritual') {
+    return 'bg-amber-50/85 dark:bg-amber-950/35 text-amber-900 dark:text-amber-200 border-amber-200/80 dark:border-amber-800/60 hover:border-amber-300 dark:hover:border-amber-700';
+  }
+  return 'bg-indigo-50/85 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200 border-indigo-200/80 dark:border-indigo-800/60 hover:border-indigo-300 dark:hover:border-indigo-700';
+}
+
+function getPlanEventBannerStyle(kind, status) {
+  if (status === 'cancelled_doctor') {
+    return 'bg-stone-100/90 dark:bg-slate-800/70 border-stone-300 dark:border-slate-700 text-slate-800 dark:text-slate-100';
+  }
+  if (kind === 'doctor') {
+    return 'bg-fuchsia-50/90 dark:bg-fuchsia-950/40 border-fuchsia-200/80 dark:border-fuchsia-800/60 text-fuchsia-950 dark:text-fuchsia-100';
+  }
+  if (kind === 'feeding') {
+    return 'bg-rose-50/90 dark:bg-rose-950/40 border-rose-200/80 dark:border-rose-800/60 text-rose-950 dark:text-rose-100';
+  }
+  if (kind === 'walk') {
+    return 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-200/80 dark:border-emerald-800/60 text-emerald-950 dark:text-emerald-100';
+  }
+  if (kind === 'bath') {
+    return 'bg-sky-50/90 dark:bg-sky-950/40 border-sky-200/80 dark:border-sky-800/60 text-sky-950 dark:text-sky-100';
+  }
+  if (kind === 'bedtime' || kind === 'ritual') {
+    return 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-200/80 dark:border-amber-800/60 text-amber-950 dark:text-amber-100';
+  }
+  return 'bg-indigo-50/90 dark:bg-indigo-950/40 border-indigo-200/80 dark:border-indigo-800/60 text-indigo-950 dark:text-indigo-100';
+}
+
+function getPlanEventActionBtnClass(kind) {
+  if (kind === 'doctor') return 'bg-fuchsia-600 hover:bg-fuchsia-700 text-white';
+  if (kind === 'feeding') return 'bg-rose-500 hover:bg-rose-600 text-white';
+  if (kind === 'walk') return 'bg-emerald-600 hover:bg-emerald-700 text-white';
+  if (kind === 'bath') return 'bg-sky-600 hover:bg-sky-700 text-white';
+  if (kind === 'ritual' || kind === 'bedtime') return 'bg-amber-500 hover:bg-amber-600 text-white';
+  return 'bg-indigo-600 hover:bg-indigo-700 text-white';
+}
+
+function getPlanEventKindLabel(kind) {
+  const map = {
+    doctor: 'Визит к врачу',
+    feeding: 'Кормление',
+    nap: 'Дневной сон',
+    wake_up: 'Пробуждение',
+    walk: 'Прогулка',
+    bath: 'Купание',
+    ritual: 'Вечерний ритуал',
+    bedtime: 'Ночной сон'
+  };
+  return map[kind] || 'Событие плана';
+}
+
+export function openPlanEventDetail(eventId) {
+  const titleEl = document.getElementById('day-plan-detail-title');
+  const subtitleEl = document.getElementById('day-plan-detail-subtitle');
+  const bodyEl = document.getElementById('day-plan-detail-body');
+  if (!bodyEl) return;
+
+  let ev = lastRenderedPlanEvents.get(eventId);
+  let forecast = null;
+  if (!ev) {
+    forecast = computeDayScheduleForecast(store.appState, Date.now());
+    lastRenderedPlanEvents = new Map(forecast.events.map(item => [item.id, item]));
+    ev = lastRenderedPlanEvents.get(eventId);
+  }
+  if (!ev) return;
+
+  const details = ev.details || {};
+  const timeRange = ev.status === 'cancelled_doctor'
+    ? 'Отменена на сегодня'
+    : ev.isLive && ev.kind === 'bedtime'
+      ? 'Идёт сейчас'
+      : ev.endTimeMs
+        ? `${formatClockHHMM(ev.timeMs)}–${formatClockHHMM(ev.endTimeMs)}`
+        : `~${formatClockHHMM(ev.timeMs)}`;
+
+  if (titleEl) titleEl.textContent = ev.title || 'Детали плана';
+  if (subtitleEl) {
+    subtitleEl.textContent = `${getPlanEventKindLabel(ev.kind)} • ${timeRange}`;
+  }
+
+  const causalChain = Array.isArray(details.causalChain) ? details.causalChain.filter(Boolean) : [];
+  const calcRows = Array.isArray(details.calculationRows) ? details.calculationRows.filter(Boolean) : [];
+  const tips = Array.isArray(details.tips) ? details.tips.filter(Boolean) : [];
+
+  const causalHtml = causalChain.length ? `
+    <div class="space-y-2">
+      <h4 class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Почему так рассчитано</h4>
+      <div class="space-y-1.5">
+        ${causalChain.map((step, idx) => `
+          <div class="flex items-start gap-2.5 p-2.5 rounded-2xl bg-warmgray/60 dark:bg-slate-800/60 border border-stone-200/70 dark:border-slate-700/80 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+            <span class="w-5 h-5 rounded-full bg-white dark:bg-slate-700 border border-stone-200/80 dark:border-slate-600 text-[10px] font-extrabold text-slate-600 dark:text-slate-200 flex items-center justify-center shrink-0 mt-0.5 tabular-nums">${idx + 1}</span>
+            <span>${escapeHtml(step)}</span>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  const calcHtml = calcRows.length ? `
+    <div class="space-y-2">
+      <h4 class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Откуда взялись цифры</h4>
+      <div class="rounded-2xl border border-stone-200/80 dark:border-slate-700/80 divide-y divide-stone-100 dark:divide-slate-800 overflow-hidden">
+        ${calcRows.map(row => `
+          <div class="flex items-center justify-between gap-3 px-3 py-2.5 bg-white dark:bg-slate-900/70 text-xs">
+            <div class="min-w-0">
+              <div class="font-semibold text-slate-700 dark:text-slate-200">${escapeHtml(row.label)}</div>
+              ${row.source ? `<div class="text-[10px] text-slate-400 dark:text-slate-400">${escapeHtml(row.source)}</div>` : ''}
+            </div>
+            <div class="font-display font-extrabold text-slate-900 dark:text-slate-100 text-right shrink-0 tabular-nums">${escapeHtml(row.value)}</div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  const quietHtml = details.quietHoursNote ? `
+    <div class="p-3 rounded-2xl bg-emerald-50/65 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 space-y-1">
+      <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">Закон о тишине</div>
+      <p class="text-xs text-emerald-950 dark:text-emerald-100 leading-relaxed">${escapeHtml(details.quietHoursNote)}</p>
+    </div>
+  ` : '';
+
+  const doctorHtml = details.doctorNote ? `
+    <div class="p-3 rounded-2xl bg-fuchsia-50/65 dark:bg-fuchsia-950/30 border border-fuchsia-200/70 dark:border-fuchsia-800/50 space-y-1">
+      <div class="text-[11px] font-extrabold uppercase tracking-wider text-fuchsia-700 dark:text-fuchsia-300">Учёт визита к врачу</div>
+      <p class="text-xs text-fuchsia-950 dark:text-fuchsia-100 leading-relaxed">${escapeHtml(details.doctorNote)}</p>
+    </div>
+  ` : '';
+
+  const tipsHtml = tips.length ? `
+    <div class="space-y-1.5">
+      <h4 class="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Советы</h4>
+      <div class="p-3 rounded-2xl bg-warmgray/55 dark:bg-slate-800/55 border border-stone-200/70 dark:border-slate-700/70 space-y-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+        ${tips.map(tip => `<div class="flex items-start gap-2"><span class="text-slate-400 shrink-0">•</span><span>${escapeHtml(tip)}</span></div>`).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  const actionHtml = details.action?.type && details.action?.label ? `
+    <div class="pt-1">
+      <button type="button" onclick="runPlanEventAction('${escapeHtml(details.action.type)}')" class="w-full py-2.5 px-4 rounded-2xl font-bold text-xs sm:text-sm transition active:scale-[0.99] cursor-pointer ${getPlanEventActionBtnClass(ev.kind)}">
+        ${escapeHtml(details.action.label)}
+      </button>
+    </div>
+  ` : '';
+
+  bodyEl.innerHTML = `
+    <div class="p-3.5 rounded-2xl border ${getPlanEventBannerStyle(ev.kind, ev.status)} space-y-1">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-[11px] font-bold opacity-80 tabular-nums">${escapeHtml(timeRange)}</span>
+        ${ev.badgeText ? `<span class="text-[10px] font-extrabold uppercase tracking-wide opacity-80">${escapeHtml(ev.badgeText)}</span>` : ''}
+      </div>
+      <div class="font-display font-extrabold text-sm sm:text-base leading-snug">${escapeHtml(details.headline || ev.title)}</div>
+      ${ev.subtitle ? `<div class="text-[11px] opacity-85">${escapeHtml(ev.subtitle)}</div>` : ''}
+    </div>
+    ${causalHtml}
+    ${calcHtml}
+    ${quietHtml}
+    ${doctorHtml}
+    ${tipsHtml}
+    ${actionHtml}
+  `;
+
+  openModal('modal-day-plan-detail');
+}
+
+export function runPlanEventAction(actionType) {
+  closeModal('modal-day-plan-detail');
+  if (actionType === 'open_doctors') {
+    hooks.switchTab?.('health', { preserveScroll: true });
+    setTimeout(() => {
+      const target = document.getElementById('doctors-next-banner') || document.getElementById('doctors-visits-container');
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 60);
+    return;
+  }
+  if (actionType === 'start_feed') {
+    hooks.switchTab?.('journal');
+    if (!store.appState.timers?.feeding?.active) {
+      hooks.toggleTimer?.('feeding');
+    }
+    return;
+  }
+  if (actionType === 'start_sleep') {
+    hooks.switchTab?.('journal');
+    if (!store.appState.timers?.sleep?.active) {
+      hooks.toggleTimer?.('sleep');
+    }
+    return;
+  }
+  if (actionType === 'start_walk') {
+    hooks.switchTab?.('journal');
+    if (!store.appState.timers?.walk?.active) {
+      hooks.toggleTimer?.('walk');
+    }
+    return;
+  }
+  if (actionType === 'log_bath') {
+    hooks.addQuickCareLog?.('bath', 'Купание');
+    return;
+  }
+  if (actionType === 'open_night_mode') {
+    hooks.openNightMode?.();
+  }
 }
 
 export function openSleepDebtInfoModal() {
@@ -322,24 +551,23 @@ export function renderHereAndNowWidget() {
       ${noticesHtml}
       ${(() => {
         const forecast = computeDayScheduleForecast(appState, Date.now());
+        lastRenderedPlanEvents = new Map(forecast.events.map(item => [item.id, item]));
         if (!forecast.events.length) return '';
-        const previewItems = forecast.events.slice(0, 3);
-        const badgeStyle = (kind) => {
-          if (kind === 'feeding') return 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200/70 dark:border-rose-800/60';
-          if (kind === 'bedtime' || kind === 'ritual') return 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200/70 dark:border-amber-800/60';
-          return 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200/70 dark:border-indigo-800/60';
-        };
+
+        const upcomingForPreview = forecast.events.filter(ev => ev.status !== 'done' && ev.status !== 'cancelled_doctor');
+        const previewItems = (upcomingForPreview.length >= 2 ? upcomingForPreview : forecast.events).slice(0, 3);
+        const chevronRightSvg = `<svg class="w-3.5 h-3.5 opacity-55 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`;
 
         if (!store.scheduleForecastExpanded) {
           return `
-            <div onclick="toggleScheduleForecast()" class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-warmgray/60 dark:bg-slate-800/60 border border-stone-200/70 dark:border-slate-700/80 cursor-pointer hover:border-indigo-300 transition">
+            <div onclick="toggleScheduleForecast()" class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-warmgray/60 dark:bg-slate-800/60 border border-stone-200/70 dark:border-slate-700/80 cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-700 transition">
               <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0">
                 <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 shrink-0">Далее:</span>
                 ${previewItems.map(ev => `
-                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold tabular-nums shrink-0 ${badgeStyle(ev.kind)}">
-                    <span class="font-extrabold">${formatClockHHMM(ev.timeMs)}</span>
-                    <span class="truncate max-w-[110px]">${escapeHtml(ev.kind === 'feeding' ? 'Кормление' : ev.kind === 'bedtime' ? 'На ночь' : ev.kind === 'wake_up' ? 'Пробужд.' : ev.kind === 'ritual' ? 'Ритуал' : 'Сон')}</span>
-                  </span>
+                  <button type="button" onclick="event.stopPropagation(); openPlanEventDetail('${escapeHtml(ev.id)}')" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-semibold tabular-nums shrink-0 transition cursor-pointer ${getPlanEventCardStyle(ev.kind, ev.status)}">
+                    <span class="font-extrabold">${ev.status === 'cancelled_doctor' ? '—' : formatClockHHMM(ev.timeMs)}</span>
+                    <span class="truncate max-w-[110px]">${escapeHtml(ev.shortLabel || ev.title)}</span>
+                  </button>
                 `).join('')}
               </div>
               <span class="text-[10px] font-bold text-indigo-600 dark:text-indigo-300 shrink-0">Весь план</span>
@@ -348,21 +576,59 @@ export function renderHereAndNowWidget() {
         }
 
         return `
-          <div class="pt-2.5 border-t border-stone-100 dark:border-slate-800 space-y-2">
+          <div class="pt-2.5 border-t border-stone-100 dark:border-slate-800 space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <span class="font-bold text-slate-700 dark:text-slate-200">Прогноз на остаток дня (пересчитывается автоматически)</span>
+              <span class="font-bold text-slate-700 dark:text-slate-200">План дня (пересчитывается автоматически)</span>
               <span class="text-slate-400 tabular-nums">Отбой: ${escapeHtml(forecast.bedtimeClock)}</span>
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-              ${forecast.events.map(ev => `
-                <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs ${badgeStyle(ev.kind)}">
-                  <div class="min-w-0">
-                    <div class="font-bold truncate">${escapeHtml(ev.title)}</div>
-                    <div class="text-[10px] opacity-80 truncate">${escapeHtml(ev.subtitle)}</div>
-                  </div>
-                  <span class="font-display font-extrabold text-sm tabular-nums shrink-0">${ev.isLive && ev.kind === 'bedtime' ? 'сейчас' : formatClockHHMM(ev.timeMs)}</span>
+
+            <div class="p-2.5 rounded-2xl bg-warmgray/65 dark:bg-slate-800/60 border border-stone-200/70 dark:border-slate-700/80 space-y-1 text-[11px] leading-snug">
+              <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                <span class="font-semibold text-slate-700 dark:text-slate-200">${escapeHtml(forecast.quietHours.shortLabel)}</span>
+                <span class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">${escapeHtml(forecast.dataBasisSourceLabel)}</span>
+              </div>
+              <div class="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                Расчёт: ${escapeHtml(forecast.dataBasisText)}
+              </div>
+              ${forecast.wakeShiftLabel ? `
+                <div class="text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                  ${escapeHtml(forecast.wakeShiftLabel)}
                 </div>
-              `).join('')}
+              ` : ''}
+              ${forecast.hasDoctorVisitToday ? `
+                <div class="text-[10px] font-semibold text-fuchsia-700 dark:text-fuchsia-300">
+                  Визит к врачу (${escapeHtml(forecast.doctorVisits[0].timeStr)}) учтён — отдельная прогулка отменена, чтобы не перегулять.
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              ${forecast.events.map(ev => {
+                const timeText = ev.status === 'cancelled_doctor'
+                  ? 'отмен.'
+                  : ev.isLive && ev.kind === 'bedtime'
+                    ? 'сейчас'
+                    : formatClockHHMM(ev.timeMs);
+                return `
+                  <button type="button" onclick="openPlanEventDetail('${escapeHtml(ev.id)}')" class="w-full text-left flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-xs transition active:scale-[0.99] cursor-pointer ${getPlanEventCardStyle(ev.kind, ev.status)}">
+                    <div class="min-w-0 space-y-0.5">
+                      <div class="flex items-center gap-1.5 min-w-0">
+                        <span class="font-bold truncate ${ev.status === 'cancelled_doctor' ? 'line-through opacity-80' : ''}">${escapeHtml(ev.title)}</span>
+                      </div>
+                      <div class="text-[10px] opacity-85 truncate">${escapeHtml(ev.reasonSummary || ev.subtitle)}</div>
+                      ${ev.badgeText ? `<div class="text-[10px] font-bold opacity-75 truncate">${escapeHtml(ev.badgeText)}</div>` : ''}
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <span class="font-display font-extrabold ${ev.status === 'cancelled_doctor' ? 'text-[11px] opacity-75' : 'text-sm'} tabular-nums">${timeText}</span>
+                      ${chevronRightSvg}
+                    </div>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            <div class="text-[10px] text-slate-400 dark:text-slate-500 text-center">
+              Нажмите на любую карточку, чтобы посмотреть причины, расчёт и закон о тишине
             </div>
           </div>
         `;
