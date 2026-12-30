@@ -18,6 +18,7 @@ import {
   resolveActiveSleepTimerKind,
   formatClockMinutes
 } from '../state.js';
+import { computeDayScheduleForecast } from '../day-plan.js';
 import {
   escapeHtml,
   generateEntityId,
@@ -1467,288 +1468,90 @@ export function updateLiveTimersClock() {
   });
 }
 
-// Динамический расчёт рекомендаций сна и кормлений на остаток сегодняшнего дня по возрасту, фазам сна и недавнему режиму
+// Рекомендации на графике суточного ритма синхронизированы с единым движком «Плана дня» (day-plan.js)
 function computeTodayRhythmRecommendations(appState, now, todayStart, todayEnd) {
-  const norms = getAgeSleepAndFeedNorms();
-  const age = calculateBabyAge(appState.babyDob);
-  const months = age.monthsFloat;
+  const forecast = computeDayScheduleForecast(appState, now);
   const win = getNightSleepWindow(appState);
-  const isCustomNightWin = win.startMin !== DEFAULT_NIGHT_SLEEP_START_MIN || win.endMin !== DEFAULT_NIGHT_SLEEP_END_MIN;
-  const allLogs = [...(appState.journalLogs || [])].sort((a, b) => (a.startTime || 0) - (b.startTime || 0));
-
-  // Возрастные базовые параметры фаз сна
-  const defaultNapMin = months < 3 ? 70 : months < 6 ? 80 : months < 14 ? 90 : months < 24 ? 105 : 90;
-  const sleepCycleMin = months < 4 ? 45 : 50;
-  const defaultNightHour = isCustomNightWin
-    ? (win.startMin / 60)
-    : (months < 3 ? 21 : months < 14 ? 20 : months < 24 ? 20.5 : 21);
-  const maxDayNaps = months < 3 ? 5 : months < 6 ? 4 : months < 9 ? 3 : months < 14 ? 2 : 1;
-
-  // Адаптируем длительность дневного сна, окно бодрствования и интервал кормлений под реальный ритм ребёнка за последние 7 дней
-  const sevenDaysAgo = todayStart - 7 * 86400000;
-  const recentLogs = allLogs.filter(l => (l.startTime || 0) >= sevenDaysAgo && (l.startTime || 0) <= now);
-  const recentSleeps = recentLogs.filter(l => l.type === 'sleep');
-  const recentFeeds = recentLogs.filter(l => l.type === 'feeding' || l.type === 'feeding_solids');
-
-  const dayNapDurs = [];
-  const wakeGapDurs = [];
-  const nightStartNoonMins = [];
-  const toNoonOffsetMin = (minOfDay) => (minOfDay >= 12 * 60 ? minOfDay - 12 * 60 : minOfDay + 12 * 60);
-  const winStartNoon = toNoonOffsetMin(win.startMin);
-
-  for (let i = 0; i < recentSleeps.length; i++) {
-    const cur = recentSleeps[i];
-    const { start: s, end: e } = getLogTimeBounds(cur);
-    const durMin = Math.round((e - s) / 60000);
-    const d = new Date(s);
-    const sMinOfDay = d.getHours() * 60 + d.getMinutes();
-    const sNoonMin = toNoonOffsetMin(sMinOfDay);
-    const isNight = resolveSleepLogKind(cur, s, e, appState) === 'night';
-
-    if (!isNight && durMin >= 20 && durMin <= 180) {
-      dayNapDurs.push(durMin);
-    }
-    if (isNight && sNoonMin >= Math.max(0, winStartNoon - 90) && sNoonMin <= winStartNoon + 180) {
-      nightStartNoonMins.push(sNoonMin);
-    }
-    if (i > 0) {
-      const prevSleep = recentSleeps[i - 1];
-      const prevBounds = getLogTimeBounds(prevSleep);
-      const prevWasNight = resolveSleepLogKind(prevSleep, prevBounds.start, prevBounds.end, appState) === 'night';
-      const gapMin = Math.round((s - prevBounds.end) / 60000);
-      const isNightMiddleWake = prevWasNight && isNight && gapMin < 240;
-      if (!isNightMiddleWake && gapMin >= 25 && gapMin <= Math.max(norms.wakeWindowMin * 1.6, 480)) {
-        wakeGapDurs.push(gapMin);
-      }
-    }
-  }
-
-  const feedGaps = [];
-  for (let i = 1; i < recentFeeds.length; i++) {
-    const prevEnd = getLogTimeBounds(recentFeeds[i - 1]).end;
-    const curStart = getLogTimeBounds(recentFeeds[i]).start;
-    const gapMin = Math.round((curStart - prevEnd) / 60000);
-    if (gapMin >= 60 && gapMin <= 420) {
-      feedGaps.push(gapMin);
-    }
-  }
-
-  const avg = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
-  const expectedNapMin = dayNapDurs.length >= 2
-    ? Math.round(Math.max(40, Math.min(135, defaultNapMin * 0.55 + avg(dayNapDurs) * 0.45)))
-    : defaultNapMin;
-  const baseWakeWindowMin = wakeGapDurs.length >= 2
-    ? Math.round(Math.max(norms.wakeWindowMin * 0.75, Math.min(norms.wakeWindowMin * 1.25, norms.wakeWindowMin * 0.6 + avg(wakeGapDurs) * 0.4)))
-    : norms.wakeWindowMin;
-  const effectiveFeedIntervalMin = feedGaps.length >= 3
-    ? Math.round(Math.max(norms.feedIntervalMin * 0.75, Math.min(norms.feedIntervalMin * 1.25, norms.feedIntervalMin * 0.6 + avg(feedGaps) * 0.4)))
-    : norms.feedIntervalMin;
-
-  const baseNightNoonMin = toNoonOffsetMin(Math.round(defaultNightHour * 60));
-  const targetNightNoonMin = nightStartNoonMins.length >= 2
-    ? Math.max(Math.max(0, winStartNoon - 60), Math.min(winStartNoon + 150, Math.round(baseNightNoonMin * 0.55 + avg(nightStartNoonMins) * 0.45)))
-    : baseNightNoonMin;
-  const targetClockMin = (targetNightNoonMin + 12 * 60) % 1440;
-  let nightTargetTs = todayStart + targetClockMin * 60000;
-  // Если ночное укладывание настроено после полуночи (например 00:30), относим его к концу текущих суток
-  if (win.startMin < 12 * 60 && targetClockMin < 12 * 60) {
-    nightTargetTs = todayEnd - 15 * 60000;
-  }
-
-  // Сколько дневных снов уже было сегодня
-  const todayDayNapsCount = allLogs.filter(l => {
-    if (l.type !== 'sleep') return false;
-    const { start: s, end: e } = getLogTimeBounds(l);
-    if (s < todayStart || s >= todayEnd) return false;
-    const isNight = resolveSleepLogKind(l, s, e, appState) === 'night';
-    return !isNight && (e - s) >= 15 * 60000;
-  }).length;
 
   const sleepRecs = [];
   const feedRecs = [];
-
-  // 1. Прогноз снов на остаток сегодняшнего дня
-  const sleepTimer = appState.timers?.sleep;
-  const sleepActive = Boolean(sleepTimer?.active && sleepTimer.startTime);
-  const pastSleeps = allLogs
-    .filter(l => l.type === 'sleep' && (l.startTime || 0) <= now)
-    .sort((a, b) => getLogTimeBounds(a).end - getLogTimeBounds(b).end);
-  const lastSleep = pastSleeps.length > 0 ? pastSleeps[pastSleeps.length - 1] : null;
-  const todayLogsBeforeNow = allLogs.filter(l => (l.startTime || 0) >= todayStart && (l.startTime || 0) <= now);
-
-  let nextSleepStart = null;
-  let nextSleepOverdue = false;
   let activeSleepExpectedWake = null;
-  let shortNapUsed = false;
 
-  if (sleepActive) {
-    const isNightActive = resolveActiveSleepTimerKind(sleepTimer, appState) === 'night';
-    if (isNightActive) {
+  for (const ev of forecast.events) {
+    if (!ev || ev.status === 'done') continue;
+
+    if (ev.id === 'plan_wake_live') {
+      activeSleepExpectedWake = ev.timeMs;
+      continue;
+    }
+
+    if (ev.id === 'plan_night_active') {
       const todayEndClockTarget = todayStart + win.endMin * 60000;
       const nextDayEndClockTarget = todayStart + (1440 + win.endMin) * 60000;
       const morningTarget = now < todayEndClockTarget
         ? todayEndClockTarget
         : Math.min(todayEnd, nextDayEndClockTarget);
-      activeSleepExpectedWake = now < morningTarget ? morningTarget : Math.min(todayEnd, now + sleepCycleMin * 60000);
-    } else {
-      const elapsedMin = Math.max(0, Math.round((now - sleepTimer.startTime) / 60000));
-      let targetDur = expectedNapMin;
-      if (elapsedMin >= targetDur - 5) {
-        // Если малыш уже спит дольше среднего, ориентируемся на завершение следующего цикла сна
-        targetDur = Math.ceil((elapsedMin + 10) / sleepCycleMin) * sleepCycleMin;
+      if (now < morningTarget) {
+        activeSleepExpectedWake = morningTarget;
       }
-      activeSleepExpectedWake = Math.min(todayEnd, sleepTimer.startTime + targetDur * 60000);
-    }
-    if (activeSleepExpectedWake < todayEnd) {
-      nextSleepStart = activeSleepExpectedWake + baseWakeWindowMin * 60000;
-    }
-  } else if (lastSleep) {
-    const { start: ls, end: le } = getLogTimeBounds(lastSleep);
-    const lastDurMin = Math.round((le - ls) / 60000);
-    const wasDayNap = resolveSleepLogKind(lastSleep, ls, le, appState) === 'day';
-
-    let firstWakeWindow = baseWakeWindowMin;
-    if (wasDayNap && lastDurMin > 0 && lastDurMin < norms.shortNapThresholdMin) {
-      firstWakeWindow = Math.max(30, baseWakeWindowMin - norms.napShortenMin);
-      shortNapUsed = true;
+      continue;
     }
 
-    const rawNext = le + firstWakeWindow * 60000;
-    // Если последний сон был более 16 часов назад (пропущен ввод), якорим от последнего сегодняшнего события или текущего времени
-    if (now - le > 16 * 3600000) {
-      nextSleepStart = Math.min(todayEnd - 30 * 60000, now + Math.round(baseWakeWindowMin * 0.5) * 60000);
-    } else if (rawNext <= now) {
-      nextSleepStart = now;
-      nextSleepOverdue = true;
-    } else {
-      nextSleepStart = rawNext;
-    }
-  } else if (todayLogsBeforeNow.length > 0) {
-    const firstTodayStart = getLogTimeBounds(todayLogsBeforeNow[0]).start;
-    const rawNext = firstTodayStart + baseWakeWindowMin * 60000;
-    nextSleepStart = rawNext <= now ? now : rawNext;
-    nextSleepOverdue = rawNext <= now;
-  } else {
-    // Нет записей за день — предлагаем ориентир от текущего времени по возрастному режиму
-    nextSleepStart = now + Math.round(baseWakeWindowMin * 0.6) * 60000;
-  }
-
-  let cursor = nextSleepStart;
-  let projectedDayNaps = todayDayNapsCount + (sleepActive && resolveActiveSleepTimerKind(sleepTimer, appState) === 'day' ? 1 : 0);
-
-  let guard = 0;
-  while (cursor && cursor < todayEnd - 15 * 60000 && guard < 6) {
-    guard++;
-    const isNightWindow = cursor >= nightTargetTs - 45 * 60000 || projectedDayNaps >= maxDayNaps;
-
-    if (isNightWindow) {
-      const nightStart = Math.max(cursor, projectedDayNaps >= maxDayNaps ? Math.max(cursor, nightTargetTs - 30 * 60000) : cursor);
-      if (nightStart < todayEnd - 10 * 60000) {
-        sleepRecs.push({
-          kind: 'rec_sleep',
-          isNight: true,
-          overdue: guard === 1 && nextSleepOverdue,
-          start: nightStart,
-          end: todayEnd,
-          label: 'Рекомендуемый ночной сон',
-          detail: isCustomNightWin
-            ? `укладывание ~${formatClockHHMM(nightStart)} (ночной режим с ${win.startClock})`
-            : `укладывание ~${formatClockHHMM(nightStart)} по режиму возраста`
-        });
-      }
-      break;
-    }
-
-    // Дневной сон: не даём ему наехать слишком близко на ночной
-    let napDur = expectedNapMin;
-    if (cursor + napDur * 60000 > nightTargetTs - 75 * 60000) {
-      napDur = Math.max(sleepCycleMin, Math.min(napDur, Math.round((nightTargetTs - 75 * 60000 - cursor) / 60000)));
-    }
-    const napEnd = Math.min(todayEnd, cursor + napDur * 60000);
-    if (napEnd - cursor >= 20 * 60000) {
-      const cyclesCount = Math.max(1, Math.round(napDur / sleepCycleMin));
+    if (ev.kind === 'nap') {
+      if (ev.timeMs >= todayEnd - 5 * 60000) continue;
+      const endMs = Math.min(todayEnd, ev.endTimeMs || ev.timeMs + forecast.avgNapMin * 60000);
+      if (endMs <= ev.timeMs) continue;
       sleepRecs.push({
         kind: 'rec_sleep',
         isNight: false,
-        overdue: guard === 1 && nextSleepOverdue,
-        start: cursor,
-        end: napEnd,
-        label: guard === 1 && nextSleepOverdue ? 'Пора укладывать на сон' : 'Рекомендуемый дневной сон',
-        detail: `${guard === 1 && shortNapUsed ? 'сокращённое окно после короткого сна • ' : ''}~${cyclesCount} ${cyclesCount === 1 ? 'фаза' : 'фазы'} сна (${formatMinutesHuman(Math.round((napEnd - cursor) / 60000))})`
+        planEventId: ev.id,
+        overdue: ev.timeMs <= now + 5 * 60000,
+        start: Math.max(todayStart, ev.timeMs),
+        end: endMs,
+        label: ev.title,
+        detail: ev.reasonSummary || ev.subtitle || ''
       });
-      projectedDayNaps++;
+      continue;
     }
-    cursor = napEnd + baseWakeWindowMin * 60000;
-  }
 
-  // 2. Прогноз кормлений на остаток сегодняшнего дня
-  const feedTimer = appState.timers?.feeding;
-  const feedActive = Boolean(feedTimer?.active && feedTimer.startTime);
-  const pastFeeds = allLogs.filter(l => (l.type === 'feeding' || l.type === 'feeding_solids') && (l.startTime || 0) <= now);
-  const lastFeed = pastFeeds.length > 0 ? pastFeeds[pastFeeds.length - 1] : null;
-
-  let nextFeedStart = null;
-  let nextFeedOverdue = false;
-
-  if (feedActive) {
-    nextFeedStart = now + effectiveFeedIntervalMin * 60000;
-  } else if (lastFeed) {
-    const lastFeedEnd = getLogTimeBounds(lastFeed).end;
-    if (now - lastFeedEnd > 12 * 3600000) {
-      nextFeedStart = now + 20 * 60000;
-    } else {
-      const rawFeed = lastFeedEnd + effectiveFeedIntervalMin * 60000;
-      if (rawFeed <= now) {
-        nextFeedStart = now;
-        nextFeedOverdue = true;
-      } else {
-        nextFeedStart = rawFeed;
-      }
+    if (ev.kind === 'bedtime' && !ev.isLive) {
+      if (ev.timeMs >= todayEnd - 10 * 60000) continue;
+      sleepRecs.push({
+        kind: 'rec_sleep',
+        isNight: true,
+        planEventId: ev.id,
+        overdue: ev.timeMs <= now + 5 * 60000,
+        start: Math.max(todayStart, ev.timeMs),
+        end: todayEnd,
+        label: ev.title,
+        detail: ev.reasonSummary || ev.subtitle || ''
+      });
+      continue;
     }
-  } else {
-    nextFeedStart = now + Math.round(effectiveFeedIntervalMin * 0.4) * 60000;
-  }
 
-  let feedCursor = nextFeedStart;
-  let fGuard = 0;
-  while (feedCursor && feedCursor < todayEnd - 15 * 60000 && fGuard < 6) {
-    fGuard++;
-    // Мягко согласуем кормление с прогнозируемым дневным сном (если попадает в середину сна — смещаем к пробуждению или перед сном)
-    let adjustedStart = feedCursor;
-    for (const sRec of sleepRecs) {
-      if (sRec.isNight) continue;
-      if (adjustedStart > sRec.start + 10 * 60000 && adjustedStart < sRec.end - 5 * 60000) {
-        // Если до конца прогнозируемого сна <= 45 мин — предлагаем покормить сразу после пробуждения
-        if (sRec.end - adjustedStart <= 45 * 60000) {
-          adjustedStart = sRec.end;
-        } else if (sRec.start >= now + 10 * 60000) {
-          adjustedStart = Math.max(now, sRec.start - 20 * 60000);
-        } else {
-          adjustedStart = sRec.end;
-        }
-      }
-    }
-    const feedEnd = Math.min(todayEnd, adjustedStart + 20 * 60000);
-    if (adjustedStart < todayEnd - 10 * 60000) {
+    if (ev.kind === 'feeding') {
+      if (ev.timeMs >= todayEnd - 10 * 60000) continue;
+      const endMs = Math.min(todayEnd, ev.endTimeMs || ev.timeMs + 20 * 60000);
       feedRecs.push({
         kind: 'rec_feed',
-        overdue: fGuard === 1 && nextFeedOverdue,
-        start: adjustedStart,
-        end: feedEnd,
-        label: fGuard === 1 && nextFeedOverdue ? 'Пора покормить' : 'Рекомендуемое кормление',
-        detail: `интервал по режиму ~${formatMinutesHuman(effectiveFeedIntervalMin)}`
+        planEventId: ev.id,
+        overdue: ev.timeMs <= now + 5 * 60000,
+        start: Math.max(todayStart, ev.timeMs),
+        end: Math.max(Math.max(todayStart, ev.timeMs) + 5 * 60000, endMs),
+        label: ev.title,
+        detail: ev.reasonSummary || ev.subtitle || ''
       });
     }
-    feedCursor = adjustedStart + effectiveFeedIntervalMin * 60000;
   }
 
   return {
     sleepRecs,
     feedRecs,
     activeSleepExpectedWake,
-    baseWakeWindowMin,
-    effectiveFeedIntervalMin,
-    expectedNapMin
+    baseWakeWindowMin: forecast.wakeWindowMin,
+    effectiveFeedIntervalMin: forecast.feedIntervalMin,
+    expectedNapMin: forecast.avgNapMin,
+    forecast
   };
 }
 
@@ -2248,7 +2051,7 @@ export function renderRhythmAnalytics() {
     return `<div ${clickAttr} title="${escapeHtml(tooltip)}" class="absolute top-1 bottom-1 rounded-md ${color} ${liveCls} ${cursorCls} ${borderCls} flex items-center justify-center overflow-hidden transition" style="left:${leftPct.toFixed(2)}%; width:${widthPct.toFixed(2)}%; ${minPxStyle}">${innerLabel}</div>`;
   }).join('');
 
-  // Пунктирные блоки рекомендаций БЕЗ заливки на графике «Сегодня»
+  // Пунктирные блоки рекомендаций БЕЗ заливки на графике «Сегодня» (синхронны с «Планом дня»)
   const recSleepHtml = showSleepRecs ? recs.sleepRecs.map(rec => {
     const leftPct = Math.max(0, Math.min(100, ((rec.start - todayStart) / 86400000) * 100));
     const widthPct = Math.min(100 - leftPct, Math.max(2.2, ((rec.end - rec.start) / 86400000) * 100));
@@ -2258,14 +2061,16 @@ export function renderRhythmAnalytics() {
     const innerTxt = showTxt
       ? `<span class="px-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-300 truncate leading-none">${formatClockHHMM(rec.start)}</span>`
       : '';
-    return `<div title="${escapeHtml(tooltip)}" class="pointer-events-auto absolute top-1 bottom-1 rounded-md bg-transparent border-2 border-dashed border-indigo-500/90 dark:border-indigo-400/90 flex items-center justify-center overflow-hidden z-[7]" style="left:${leftPct.toFixed(2)}%; width:${widthPct.toFixed(2)}%">${innerTxt}</div>`;
+    const clickAttr = rec.planEventId ? `onclick="openPlanEventDetail('${escapeHtml(rec.planEventId)}')"` : '';
+    return `<div ${clickAttr} title="${escapeHtml(tooltip)}" class="pointer-events-auto cursor-pointer hover:bg-indigo-500/10 absolute top-1 bottom-1 rounded-md bg-transparent border-2 border-dashed border-indigo-500/90 dark:border-indigo-400/90 flex items-center justify-center overflow-hidden z-[7] transition" style="left:${leftPct.toFixed(2)}%; width:${widthPct.toFixed(2)}%">${innerTxt}</div>`;
   }).join('') : '';
 
   const recFeedHtml = showFeedRecs ? recs.feedRecs.map(rec => {
     const leftPct = Math.max(0, Math.min(100, ((rec.start - todayStart) / 86400000) * 100));
     const widthPct = Math.min(100 - leftPct, Math.max(1.5, ((rec.end - rec.start) / 86400000) * 100));
     const tooltip = `${rec.label} (~${formatClockHHMM(rec.start)}) • ${rec.detail}`;
-    return `<div title="${escapeHtml(tooltip)}" class="pointer-events-auto absolute top-1 bottom-1 rounded-md bg-transparent border-2 border-dashed border-rose-500/90 dark:border-rose-400/90 z-[8]" style="left:${leftPct.toFixed(2)}%; width:${widthPct.toFixed(2)}%; min-width:8px;"></div>`;
+    const clickAttr = rec.planEventId ? `onclick="openPlanEventDetail('${escapeHtml(rec.planEventId)}')"` : '';
+    return `<div ${clickAttr} title="${escapeHtml(tooltip)}" class="pointer-events-auto cursor-pointer hover:bg-rose-500/10 absolute top-1 bottom-1 rounded-md bg-transparent border-2 border-dashed border-rose-500/90 dark:border-rose-400/90 z-[8] transition" style="left:${leftPct.toFixed(2)}%; width:${widthPct.toFixed(2)}%; min-width:8px;"></div>`;
   }).join('') : '';
 
   // Текстовые подсказки ближайших рекомендаций (динамически обновляются)
@@ -2839,14 +2644,16 @@ function renderRhythmDayDetailModal({ autoScrollTimeline = false } = {}) {
     const leftPct = Math.max(0, Math.min(100, ((rec.start - dayStart) / 86400000) * 100));
     const widthPct = Math.min(100 - leftPct, Math.max(2, ((rec.end - rec.start) / 86400000) * 100));
     const tooltip = `${rec.label} (~${formatClockHHMM(rec.start)}) • ${rec.detail}`;
-    return `<div title="${escapeHtml(tooltip)}" class="pointer-events-auto absolute top-1.5 bottom-1.5 rounded-lg bg-transparent border-2 border-dashed border-indigo-500/90 dark:border-indigo-400/90 flex items-center justify-center overflow-hidden z-[7]" style="left:${leftPct.toFixed(3)}%; width:${widthPct.toFixed(3)}%"><span class="px-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-300 truncate">${formatClockHHMM(rec.start)}</span></div>`;
+    const clickAttr = rec.planEventId ? `onclick="closeModal('modal-rhythm-day-detail'); openPlanEventDetail('${escapeHtml(rec.planEventId)}')"` : '';
+    return `<div ${clickAttr} title="${escapeHtml(tooltip)}" class="pointer-events-auto cursor-pointer hover:bg-indigo-500/10 absolute top-1.5 bottom-1.5 rounded-lg bg-transparent border-2 border-dashed border-indigo-500/90 dark:border-indigo-400/90 flex items-center justify-center overflow-hidden z-[7] transition" style="left:${leftPct.toFixed(3)}%; width:${widthPct.toFixed(3)}%"><span class="px-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-300 truncate">${formatClockHHMM(rec.start)}</span></div>`;
   }).join('') : '';
 
   const modalRecFeedHtml = showFeedRecs ? recs.feedRecs.map(rec => {
     const leftPct = Math.max(0, Math.min(100, ((rec.start - dayStart) / 86400000) * 100));
     const widthPct = Math.min(100 - leftPct, Math.max(1.2, ((rec.end - rec.start) / 86400000) * 100));
     const tooltip = `${rec.label} (~${formatClockHHMM(rec.start)}) • ${rec.detail}`;
-    return `<div title="${escapeHtml(tooltip)}" class="pointer-events-auto absolute top-1.5 bottom-1.5 rounded-lg bg-transparent border-2 border-dashed border-rose-500/90 dark:border-rose-400/90 z-[8]" style="left:${leftPct.toFixed(3)}%; width:${widthPct.toFixed(3)}%; min-width:8px;"></div>`;
+    const clickAttr = rec.planEventId ? `onclick="closeModal('modal-rhythm-day-detail'); openPlanEventDetail('${escapeHtml(rec.planEventId)}')"` : '';
+    return `<div ${clickAttr} title="${escapeHtml(tooltip)}" class="pointer-events-auto cursor-pointer hover:bg-rose-500/10 absolute top-1.5 bottom-1.5 rounded-lg bg-transparent border-2 border-dashed border-rose-500/90 dark:border-rose-400/90 z-[8] transition" style="left:${leftPct.toFixed(3)}%; width:${widthPct.toFixed(3)}%; min-width:8px;"></div>`;
   }).join('') : '';
 
   // Фильтры + масштаб внутри модального окна
