@@ -647,97 +647,13 @@ export function computeDayScheduleForecast(appState = store.appState, nowMs = Da
     });
   }
 
-  // 1. Кормления до конца дня (считаем раньше снов и прогулки, чтобы точно ссылаться на время кормлений)
-  const feedTimer = appState?.timers?.feeding;
-  const feedActive = Boolean(feedTimer?.active && feedTimer.startTime);
-  const lastFeedLog = sortedLogs.find(l => l && (l.type === 'feeding' || l.type === 'feeding_solids'));
-  let nextFeedMs = null;
-  let feedAnchorNote = '';
-
-  if (feedActive) {
-    nextFeedMs = feedTimer.startTime + feedIntervalMin * 60000;
-    feedAnchorNote = `Кормление идёт сейчас (началось в ${formatClockFromMs(feedTimer.startTime)}), следующее отсчитано от него.`;
-  } else if (lastFeedLog) {
-    const refTs = Number(lastFeedLog.endTime) || Number(lastFeedLog.startTime);
-    const rawNext = refTs + feedIntervalMin * 60000;
-    nextFeedMs = Math.max(nowMs, rawNext);
-    feedAnchorNote = `Последнее кормление было в ${formatClockFromMs(refTs)}.`;
-    if (wakeShiftLabel && wakeShiftMin >= 15) {
-      feedAnchorNote += ` Из-за позднего пробуждения (${formatClockFromMs(todayMorningWakeMs)}) весь график кормлений сдвинулся примерно на ${formatSignedMinRu(wakeShiftMin)}.`;
-    }
-  } else if (todayMorningWakeMs) {
-    nextFeedMs = Math.max(nowMs, todayMorningWakeMs + 20 * 60000);
-    feedAnchorNote = `Сегодня кормлений ещё не отмечено — ставим ориентир после пробуждения (${formatClockFromMs(todayMorningWakeMs)}).`;
-  }
-
-  const plannedFeeds = [];
-  if (nextFeedMs) {
-    let fCursor = nextFeedMs;
-    let fCount = 0;
-    const feedHorizonMs = tonightBedtimeMs + 45 * 60000;
-    while (fCursor <= feedHorizonMs && fCount < 5) {
-      let adjustedFeedMs = fCursor;
-      let feedDoctorNote = null;
-      let feedStatus = 'planned';
-      const hitVisit = collidesWithVisit(fCursor - 10 * 60000, fCursor + 20 * 60000, doctorVisits);
-      if (hitVisit) {
-        const beforeVisitMs = hitVisit.busyStartMs - 15 * 60000;
-        if (beforeVisitMs >= nowMs + 10 * 60000) {
-          adjustedFeedMs = beforeVisitMs;
-          feedStatus = 'adjusted';
-          feedDoctorNote = `Сдвинуто раньше, чтобы спокойно покормить до выхода к врачу (${hitVisit.timeStr}).`;
-        } else {
-          adjustedFeedMs = hitVisit.busyEndMs + 10 * 60000;
-          feedStatus = 'adjusted';
-          feedDoctorNote = `Сдвинуто сразу после возвращения от врача (${hitVisit.timeStr}).`;
-        }
-      }
-
-      const feedEv = {
-        id: `plan_feed_${fCount}`,
-        kind: 'feeding',
-        status: feedStatus,
-        timeMs: adjustedFeedMs,
-        endTimeMs: adjustedFeedMs + 20 * 60000,
-        title: fCount === 0 ? 'Ближайшее кормление' : 'Кормление',
-        shortLabel: 'Кормление',
-        subtitle: `Интервал ~${formatMinHumanRu(feedIntervalMin)}`,
-        badgeText: feedDoctorNote ? 'Под врача' : (fCount === 0 && wakeShiftMin >= 15 ? `Сдвиг ${formatSignedMinRu(wakeShiftMin)}` : ''),
-        reasonSummary: feedDoctorNote || (fCount === 0 ? feedAnchorNote : `Через ${formatMinHumanRu(feedIntervalMin)} после предыдущего`),
-        isLive: false,
-        details: {
-          headline: `${fCount === 0 ? 'Ближайшее кормление' : 'Следующее кормление'} около ${formatClockFromMs(adjustedFeedMs)}`,
-          causalChain: [
-            fCount === 0 ? feedAnchorNote : `Расчёт от предыдущего планового кормления в ${formatClockFromMs(plannedFeeds[fCount - 1].timeMs)} + интервал ${formatMinHumanRu(feedIntervalMin)}.`,
-            ...(wakeShiftLabel && fCount === 0 ? [wakeShiftLabel] : []),
-            ...(feedDoctorNote ? [feedDoctorNote] : [])
-          ],
-          calculationRows: [
-            { label: 'Интервал кормлений', value: formatMinHumanRu(feedIntervalMin), source: formatSourceTag(personal.feedIntervalSource, personal.feedSamplesCount, 'интерв.') },
-            ...(lastFeedLog ? [{ label: 'Последнее кормление', value: formatClockFromMs(Number(lastFeedLog.endTime) || Number(lastFeedLog.startTime)), source: 'журнал' }] : []),
-            { label: 'Ориентир по возрасту', value: formatMinHumanRu(norms.feedIntervalMin), source: `возраст ${norms.ageLabel}` }
-          ],
-          quietHoursNote: null,
-          doctorNote: feedDoctorNote,
-          tips: [
-            'Ориентируйтесь прежде всего на сигналы голода малыша — план служит мягким ориентиром.',
-            'Перед выходом на прогулку или сном лучше кормить спокойно за 15–25 минут до сборов.'
-          ],
-          action: { type: 'start_feed', label: 'Открыть таймер кормления' }
-        }
-      };
-      plannedFeeds.push(feedEv);
-      events.push(feedEv);
-      fCursor = adjustedFeedMs + feedIntervalMin * 60000;
-      fCount++;
-    }
-  }
-
-  // 2. Дневные сны до конца дня
+  // 1. Дневные сны до конца дня (считаем ДО кормлений, чтобы кормление никогда не попадало внутрь сна)
   const sleepTimer = appState?.timers?.sleep;
   const sleepActive = Boolean(sleepTimer?.active && sleepTimer.startTime);
   const activeKind = sleepActive ? resolveActiveSleepTimerKind(sleepTimer, appState) : 'day';
   const plannedNaps = [];
+  const sleepBlocks = []; // все интервалы сна (активный дневной + плановые), куда нельзя ставить кормление и купание
+  let activeWakeEstMs = null;
   let cursorWakeMs = null;
   let lastSleepReason = '';
 
@@ -759,7 +675,8 @@ export function computeDayScheduleForecast(appState = store.appState, nowMs = Da
           headline: `Ночной сон начался в ${formatClockFromMs(sleepTimer.startTime)}`,
           causalChain: [
             `Сейчас активен таймер ночного сна.`,
-            `Ориентир утреннего пробуждения — около ${win.endClock} (по вашим настройкам ночи ${win.label}).`
+            `Ориентир утреннего пробуждения — около ${win.endClock} (по вашим настройкам ночи ${win.label}).`,
+            'Плановые дневные кормления во время ночного сна не ставятся — ночные кормления отмечаются по факту.'
           ],
           calculationRows: [
             { label: 'Начало ночи', value: formatClockFromMs(sleepTimer.startTime), source: 'активный таймер' },
@@ -774,6 +691,8 @@ export function computeDayScheduleForecast(appState = store.appState, nowMs = Da
       });
     } else {
       const estEnd = Math.max(nowMs + 10 * 60000, sleepTimer.startTime + avgNapMin * 60000);
+      activeWakeEstMs = estEnd;
+      sleepBlocks.push({ startMs: sleepTimer.startTime, endMs: estEnd, isLive: true, nap: null });
       events.push({
         id: 'plan_wake_live',
         kind: 'wake_up',
@@ -790,7 +709,8 @@ export function computeDayScheduleForecast(appState = store.appState, nowMs = Da
           headline: `Малыш спит — ожидаемый подъём около ${formatClockFromMs(estEnd)}`,
           causalChain: [
             `Сон начался в ${formatClockFromMs(sleepTimer.startTime)}.`,
-            `При вашей обычной длительности дневного сна (${avgNapMin} мин) пробуждение ожидается около ${formatClockFromMs(estEnd)}.`
+            `При вашей обычной длительности дневного сна (${avgNapMin} мин) пробуждение ожидается около ${formatClockFromMs(estEnd)}.`,
+            'Ближайшее кормление и дела поставлены строго после пробуждения, чтобы не будить малыша.'
           ],
           calculationRows: [
             { label: 'Начало сна', value: formatClockFromMs(sleepTimer.startTime), source: 'активный таймер' },
@@ -910,6 +830,7 @@ export function computeDayScheduleForecast(appState = store.appState, nowMs = Da
       };
 
       plannedNaps.push(napObj);
+      sleepBlocks.push({ startMs: napStart, endMs: napEnd, isLive: false, nap: napObj });
       events.push(napObj);
       stepCursor = napEnd + wakeWindowMin * 60000;
       napIdx++;
@@ -964,14 +885,158 @@ export function computeDayScheduleForecast(appState = store.appState, nowMs = Da
         }
       };
       plannedNaps.push(napObj);
+      sleepBlocks.push({ startMs: napStart, endMs: napEnd, isLive: false, nap: napObj });
       events.push(napObj);
       stepCursor = napEnd + wakeWindowMin * 60000;
       napIdx++;
     }
   }
 
+  // 2. Кормления до конца дня (не ставим кормление внутрь активного или планового сна и визита к врачу!)
+  const feedTimer = appState?.timers?.feeding;
+  const feedActive = Boolean(feedTimer?.active && feedTimer.startTime);
+  const lastFeedLog = sortedLogs.find(l => l && (l.type === 'feeding' || l.type === 'feeding_solids'));
+  let nextFeedMs = null;
+  let feedAnchorNote = '';
+
+  if (!(sleepActive && activeKind === 'night')) {
+    if (feedActive) {
+      nextFeedMs = feedTimer.startTime + feedIntervalMin * 60000;
+      feedAnchorNote = `Кормление идёт сейчас (началось в ${formatClockFromMs(feedTimer.startTime)}), следующее отсчитано от него.`;
+    } else if (lastFeedLog) {
+      const refTs = Number(lastFeedLog.endTime) || Number(lastFeedLog.startTime);
+      const rawNext = refTs + feedIntervalMin * 60000;
+      nextFeedMs = Math.max(nowMs, rawNext);
+      feedAnchorNote = `Последнее кормление было в ${formatClockFromMs(refTs)}.`;
+      if (wakeShiftLabel && wakeShiftMin >= 15) {
+        feedAnchorNote += ` Из-за позднего пробуждения (${formatClockFromMs(todayMorningWakeMs)}) весь график кормлений сдвинулся примерно на ${formatSignedMinRu(wakeShiftMin)}.`;
+      }
+    } else if (todayMorningWakeMs) {
+      nextFeedMs = Math.max(nowMs, todayMorningWakeMs + 20 * 60000);
+      feedAnchorNote = `Сегодня кормлений ещё не отмечено — ставим ориентир после пробуждения (${formatClockFromMs(todayMorningWakeMs)}).`;
+    }
+  }
+
+  const plannedFeeds = [];
+  if (nextFeedMs) {
+    let fCursor = nextFeedMs;
+    let fCount = 0;
+    const feedHorizonMs = tonightBedtimeMs + 30 * 60000;
+    while (fCursor <= feedHorizonMs && fCount < 5) {
+      let adjustedFeedMs = fCursor;
+      let feedDoctorNote = null;
+      let feedSleepNote = null;
+      let feedBadge = '';
+      let feedStatus = 'planned';
+      const prevFeedEndMs = plannedFeeds.length > 0 ? plannedFeeds[plannedFeeds.length - 1].endTimeMs : 0;
+
+      // До 2 проходов разрешения конфликтов (сон ↔ врач), чтобы сдвиг не привёл к новому пересечению
+      for (let pass = 0; pass < 2; pass++) {
+        const hitVisit = collidesWithVisit(adjustedFeedMs - 10 * 60000, adjustedFeedMs + 20 * 60000, doctorVisits);
+        if (hitVisit) {
+          const beforeVisitMs = hitVisit.busyStartMs - 15 * 60000;
+          const hitsSleepBefore = sleepBlocks.some(b => getIntervalOverlapMin(beforeVisitMs, beforeVisitMs + 20 * 60000, b.startMs, b.endMs) > 0);
+          if (beforeVisitMs >= Math.max(nowMs + 10 * 60000, prevFeedEndMs + 40 * 60000) && !hitsSleepBefore) {
+            adjustedFeedMs = beforeVisitMs;
+            feedStatus = 'adjusted';
+            feedDoctorNote = `Сдвинуто раньше, чтобы спокойно покормить до выхода к врачу (${hitVisit.timeStr}).`;
+            feedBadge = 'Под врача';
+          } else {
+            adjustedFeedMs = hitVisit.busyEndMs + 10 * 60000;
+            feedStatus = 'adjusted';
+            feedDoctorNote = `Сдвинуто сразу после возвращения от врача (${hitVisit.timeStr}).`;
+            feedBadge = 'Под врача';
+          }
+        }
+
+        // Проверяем пересечение с активным дневным сном или плановым сном
+        // (кормление в середине/конце сна или за < 5 мин до пробуждения разбудит малыша!)
+        const hitSleep = sleepBlocks.find(b => adjustedFeedMs < b.endMs + 5 * 60000 && adjustedFeedMs + 20 * 60000 > b.startMs);
+        if (hitSleep) {
+          if (hitSleep.isLive) {
+            adjustedFeedMs = hitSleep.endMs + 5 * 60000;
+            feedStatus = 'adjusted';
+            feedSleepNote = `По расчёту кормление попадало на текущий сон — сдвинуто на после ожидаемого пробуждения (${formatClockFromMs(hitSleep.endMs)}), чтобы не будить малыша.`;
+            feedBadge = feedDoctorNote ? 'Под врача · после сна' : 'После сна';
+          } else {
+            const tryBeforeNapMs = hitSleep.startMs - 20 * 60000;
+            const nearStart = adjustedFeedMs <= hitSleep.startMs + 15 * 60000;
+            const canBefore = nearStart
+              && tryBeforeNapMs >= Math.max(nowMs + 5 * 60000, prevFeedEndMs + 45 * 60000)
+              && !collidesWithVisit(tryBeforeNapMs - 5 * 60000, tryBeforeNapMs + 20 * 60000, doctorVisits);
+            if (canBefore) {
+              adjustedFeedMs = tryBeforeNapMs;
+              feedStatus = 'adjusted';
+              feedSleepNote = `Сдвинуто немного раньше (${formatClockFromMs(adjustedFeedMs)}), чтобы спокойно покормить до дневного сна (${formatClockFromMs(hitSleep.startMs)}).`;
+              feedBadge = feedDoctorNote ? 'Под врача · до сна' : 'До сна';
+            } else {
+              adjustedFeedMs = hitSleep.endMs + 5 * 60000;
+              feedStatus = 'adjusted';
+              feedSleepNote = `Сдвинуто на после дневного сна (${formatClockFromMs(hitSleep.endMs)}), чтобы кормление не попало на время сна и не разбудило малыша.`;
+              feedBadge = feedDoctorNote ? 'Под врача · после сна' : 'После сна';
+            }
+          }
+        }
+      }
+
+      // Если после сдвига кормление уехало далеко за ночной отбой — не добавляем
+      if (adjustedFeedMs > feedHorizonMs) {
+        break;
+      }
+
+      // Дополнительная страховка: если сейчас идёт дневной сон, ни одно кормление не раньше ожидаемого пробуждения + 5 мин
+      if (activeWakeEstMs && adjustedFeedMs < activeWakeEstMs + 5 * 60000) {
+        adjustedFeedMs = activeWakeEstMs + 5 * 60000;
+        feedStatus = 'adjusted';
+        if (!feedSleepNote) {
+          feedSleepNote = `Поставлено после ожидаемого пробуждения (${formatClockFromMs(activeWakeEstMs)}), чтобы не будить малыша.`;
+        }
+        if (!feedBadge) feedBadge = 'После сна';
+      }
+
+      const feedEv = {
+        id: `plan_feed_${fCount}`,
+        kind: 'feeding',
+        status: feedStatus,
+        timeMs: adjustedFeedMs,
+        endTimeMs: adjustedFeedMs + 20 * 60000,
+        title: fCount === 0 ? 'Ближайшее кормление' : 'Кормление',
+        shortLabel: 'Кормление',
+        subtitle: `Интервал ~${formatMinHumanRu(feedIntervalMin)}`,
+        badgeText: feedBadge || (fCount === 0 && wakeShiftMin >= 15 ? `Сдвиг ${formatSignedMinRu(wakeShiftMin)}` : ''),
+        reasonSummary: feedSleepNote || feedDoctorNote || (fCount === 0 ? feedAnchorNote : `Через ${formatMinHumanRu(feedIntervalMin)} после предыдущего`),
+        isLive: false,
+        details: {
+          headline: `${fCount === 0 ? 'Ближайшее кормление' : 'Следующее кормление'} около ${formatClockFromMs(adjustedFeedMs)}`,
+          causalChain: [
+            fCount === 0 ? feedAnchorNote : `Расчёт от предыдущего планового кормления в ${formatClockFromMs(plannedFeeds[fCount - 1].timeMs)} + интервал ${formatMinHumanRu(feedIntervalMin)}.`,
+            ...(wakeShiftLabel && fCount === 0 ? [wakeShiftLabel] : []),
+            ...(feedDoctorNote ? [feedDoctorNote] : []),
+            ...(feedSleepNote ? [feedSleepNote] : [])
+          ],
+          calculationRows: [
+            { label: 'Интервал кормлений', value: formatMinHumanRu(feedIntervalMin), source: formatSourceTag(personal.feedIntervalSource, personal.feedSamplesCount, 'интерв.') },
+            ...(lastFeedLog ? [{ label: 'Последнее кормление', value: formatClockFromMs(Number(lastFeedLog.endTime) || Number(lastFeedLog.startTime)), source: 'журнал' }] : []),
+            { label: 'Ориентир по возрасту', value: formatMinHumanRu(norms.feedIntervalMin), source: `возраст ${norms.ageLabel}` }
+          ],
+          quietHoursNote: null,
+          doctorNote: feedDoctorNote,
+          tips: [
+            'Ориентируйтесь прежде всего на сигналы голода малыша — план служит мягким ориентиром.',
+            'Перед выходом на прогулку или сном лучше кормить спокойно за 15–25 минут до сборов.'
+          ],
+          action: { type: 'start_feed', label: 'Открыть таймер кормления' }
+        }
+      };
+      plannedFeeds.push(feedEv);
+      events.push(feedEv);
+      fCursor = adjustedFeedMs + feedIntervalMin * 60000;
+      fCount++;
+    }
+  }
+
   // 3. ПРОГУЛКА (умное планирование по закону о тишине, совмещению со сном и визитам к врачу)
-  const isBeforeEvening = !(sleepActive && activeKind === 'night') && nowMs < tonightBedtimeMs - 60 * 60000;
+  const isBeforeEvening = !(sleepActive && activeKind === 'night') && nowMs < tonightBedtimeMs - 70 * 60000;
   if (walkActive) {
     const estWalkEnd = Math.max(nowMs + 10 * 60000, walkTimer.startTime + personal.avgWalkMin * 60000);
     events.push({
@@ -1076,7 +1141,7 @@ export function computeDayScheduleForecast(appState = store.appState, nowMs = Da
   } else if (isBeforeEvening) {
     // Подбираем оптимальный слот прогулки среди предстоящих снов и комфортных окон бодрствования
     const walkDur = personal.avgWalkMin;
-    const latestWalkEndMs = Math.min(tonightBedtimeMs - 60 * 60000, dayMidnightMs + 20 * 3600000);
+    const latestWalkEndMs = Math.min(tonightBedtimeMs - 70 * 60000, dayMidnightMs + 20 * 3600000);
     const candidates = [];
 
     // Кандидаты A: совместить с дневным сном (выйти за 15 мин до сна)
@@ -1249,9 +1314,17 @@ export function computeDayScheduleForecast(appState = store.appState, nowMs = Da
     }
   }
 
-  // 4. КУПАНИЕ И ВЕЧЕРНИЙ РИТУАЛ + ОТБОЙ
+  // 4. КУПАНИЕ И ВЕЧЕРНИЙ РИТУАЛ + ОТБОЙ (с реалистичным запасом времени: 25 мин купание + мин. 5 мин до ритуала)
   if (!(sleepActive && activeKind === 'night')) {
-    const ritualMs = tonightBedtimeMs - 25 * 60000;
+    const BATH_DURATION_MIN = 25;
+    const MIN_BATH_TO_RITUAL_GAP_MIN = 5;
+    const MIN_BATH_LEAD_BEFORE_RITUAL_MIN = BATH_DURATION_MIN + MIN_BATH_TO_RITUAL_GAP_MIN; // 30 мин
+    const DEFAULT_RITUAL_DURATION_MIN = 25;
+    const MIN_RITUAL_DURATION_MIN = 15;
+
+    let ritualMs = tonightBedtimeMs - DEFAULT_RITUAL_DURATION_MIN * 60000;
+    const latestBathStartBeforeRitualMs = ritualMs - MIN_BATH_LEAD_BEFORE_RITUAL_MIN * 60000; // за 55 мин до отбоя
+    let scheduledBathEndMs = null;
 
     if (todayBathLog) {
       events.push({
@@ -1278,61 +1351,97 @@ export function computeDayScheduleForecast(appState = store.appState, nowMs = Da
           action: null
         }
       });
-    } else if (nowMs < tonightBedtimeMs - 30 * 60000) {
-      let bathStartMs = tonightBedtimeMs - 50 * 60000;
-      let bathSourceNote = `За 50 минут до ночного отбоя (${win.startClock}) — вода помогает мягко расслабить малыша.`;
+    } else if (nowMs <= tonightBedtimeMs - 30 * 60000) {
+      let bathStartMs = tonightBedtimeMs - 60 * 60000; // напр., 20:00 при отбое 21:00
+      let bathSourceNote = `За 1 час до ночного отбоя (${win.startClock}): ~${BATH_DURATION_MIN} мин на купание, вытирание и крем, затем спокойный ритуал перед сном.`;
+      let bathClampedNote = null;
+
       if (personal.typicalBathStartMin !== null) {
         const personalBathMs = dayMidnightMs + personal.typicalBathStartMin * 60000;
-        if (personalBathMs >= tonightBedtimeMs - 95 * 60000 && personalBathMs <= tonightBedtimeMs - 30 * 60000 && personalBathMs > nowMs) {
+        if (personalBathMs >= tonightBedtimeMs - 110 * 60000 && personalBathMs <= latestBathStartBeforeRitualMs && personalBathMs > nowMs - 10 * 60000) {
           bathStartMs = personalBathMs;
           bathSourceNote = `По вашей привычке за последние 14 дней (обычно около ${formatClockMinutes(personal.typicalBathStartMin)}, отмечено ${personal.bathDaysCount14d} дн.).`;
+        } else if (personalBathMs > latestBathStartBeforeRitualMs && personalBathMs <= tonightBedtimeMs - 30 * 60000) {
+          bathStartMs = Math.max(nowMs, latestBathStartBeforeRitualMs);
+          bathSourceNote = `Обычно купаете около ${formatClockMinutes(personal.typicalBathStartMin)}, но сегодня начало сдвинуто пораньше, чтобы хватило времени и на купание (${BATH_DURATION_MIN} мин), и на спокойный ритуал перед отбоем (${win.startClock}).`;
+          bathClampedNote = `Чтобы успеть без спешки до ритуала (${formatClockFromMs(ritualMs)})`;
+        }
+      }
+
+      // Не ставим купание поверх активного или планового сна
+      let bathSleepNote = null;
+      const bathHitSleep = sleepBlocks.find(b => bathStartMs < b.endMs + 5 * 60000 && bathStartMs + BATH_DURATION_MIN * 60000 > b.startMs);
+      if (bathHitSleep) {
+        const afterNapMs = bathHitSleep.endMs + 5 * 60000;
+        if (afterNapMs <= tonightBedtimeMs - 30 * 60000) {
+          bathStartMs = afterNapMs;
+          bathSleepNote = `Сдвинуто на после сна (~${formatClockFromMs(bathHitSleep.endMs)}), чтобы не будить малыша.`;
         }
       }
 
       // Проверяем близость к вечернему кормлению (лучше не купать сразу после плотного кормления)
       let bathFeedNote = null;
-      const nearbyFeed = plannedFeeds.find(f => f.timeMs >= bathStartMs - 20 * 60000 && f.timeMs <= bathStartMs + 10 * 60000);
+      const nearbyFeed = plannedFeeds.find(f => f.timeMs >= bathStartMs - 20 * 60000 && f.timeMs <= bathStartMs + BATH_DURATION_MIN * 60000);
       if (nearbyFeed) {
         const shiftedAfterFeed = nearbyFeed.timeMs + 30 * 60000;
-        if (shiftedAfterFeed <= tonightBedtimeMs - 30 * 60000) {
+        const shiftedBeforeFeed = nearbyFeed.timeMs - (BATH_DURATION_MIN + 5) * 60000;
+        if (shiftedAfterFeed <= latestBathStartBeforeRitualMs) {
           bathStartMs = shiftedAfterFeed;
-          bathFeedNote = `Сдвинуто на 30 минут после кормления (${formatClockFromMs(nearbyFeed.timeMs)}), чтобы малышу было комфортно в воде.`;
+          bathFeedNote = `Сдвинуто на 30 минут после кормления (${formatClockFromMs(nearbyFeed.timeMs)}), чтобы малышу было комфортно в воде и оставалось время на ритуал.`;
+        } else if (shiftedBeforeFeed >= Math.max(nowMs, (activeWakeEstMs || 0) + 5 * 60000)) {
+          bathStartMs = shiftedBeforeFeed;
+          bathFeedNote = `Поставлено до вечернего кормления (~${formatClockFromMs(nearbyFeed.timeMs)}): сначала спокойное купание, затем пижама и кормление на ночь.`;
         } else {
-          bathFeedNote = `Кормление близко (~${formatClockFromMs(nearbyFeed.timeMs)}) — лучше сначала быстро искупать, а потом спокойно покормить на ночь.`;
+          bathFeedNote = `Кормление близко (~${formatClockFromMs(nearbyFeed.timeMs)}) — лучше сначала спокойно искупать, а потом покормить на ночь.`;
         }
       }
 
       // Проверяем пересечение с поздним визитом к врачу
       let bathDoctorNote = null;
-      const hitVisit = collidesWithVisit(bathStartMs, bathStartMs + 25 * 60000, doctorVisits);
+      const hitVisit = collidesWithVisit(bathStartMs, bathStartMs + BATH_DURATION_MIN * 60000, doctorVisits);
       if (hitVisit) {
         bathDoctorNote = `Совпадает с визитом к врачу (${hitVisit.timeStr}) — сегодня можно заменить ванну быстрым тёплым подмыванием.`;
       }
 
-      if (bathStartMs > nowMs - 10 * 60000) {
+      const actualBathStartMs = Math.max(nowMs, bathStartMs);
+      if (actualBathStartMs <= tonightBedtimeMs - 30 * 60000) {
+        const actualBathEndMs = actualBathStartMs + BATH_DURATION_MIN * 60000;
+        scheduledBathEndMs = actualBathEndMs;
+
+        // Гарантируем, что спокойный ритуал никогда не начинается через 5 минут после старта купания
+        const minRitualStartAfterBathMs = actualBathEndMs + MIN_BATH_TO_RITUAL_GAP_MIN * 60000;
+        if (ritualMs < minRitualStartAfterBathMs) {
+          ritualMs = minRitualStartAfterBathMs;
+        }
+        const mergesWithRitual = tonightBedtimeMs - ritualMs < MIN_RITUAL_DURATION_MIN * 60000;
+
         events.push({
           id: 'plan_bath',
           kind: 'bath',
-          status: bathFeedNote || bathDoctorNote ? 'adjusted' : 'planned',
-          timeMs: Math.max(nowMs, bathStartMs),
-          endTimeMs: Math.max(nowMs, bathStartMs) + 20 * 60000,
-          title: 'Купание перед сном',
+          status: bathFeedNote || bathDoctorNote || bathSleepNote || bathClampedNote || mergesWithRitual ? 'adjusted' : 'planned',
+          timeMs: actualBathStartMs,
+          endTimeMs: actualBathEndMs,
+          title: mergesWithRitual ? 'Купание и переход ко сну' : 'Купание перед сном',
           shortLabel: 'Купание',
-          subtitle: `За ${Math.max(25, Math.round((tonightBedtimeMs - Math.max(nowMs, bathStartMs)) / 60000))} мин до ночи`,
-          badgeText: bathDoctorNote ? 'Можно пропустить' : (bathFeedNote ? 'После кормления' : 'Вечерний ритуал'),
-          reasonSummary: bathDoctorNote || (bathFeedNote ? 'Пауза 30 мин после кормления' : (personal.typicalBathStartMin !== null ? `Обычно около ${formatClockMinutes(personal.typicalBathStartMin)}` : 'За 50 мин до ночного отбоя')),
+          subtitle: `~${BATH_DURATION_MIN} мин • до ${formatClockFromMs(actualBathEndMs)}`,
+          badgeText: bathDoctorNote ? 'Можно пропустить' : mergesWithRitual ? 'Вместо ритуала' : (bathFeedNote ? 'С учётом еды' : 'Вечерний ритуал'),
+          reasonSummary: bathDoctorNote || bathSleepNote || (mergesWithRitual ? `Переходит сразу в укладывание к ${win.startClock}` : bathClampedNote || (bathFeedNote ? 'С учётом вечернего кормления' : `За ${Math.max(30, Math.round((tonightBedtimeMs - actualBathStartMs) / 60000))} мин до отбоя (~${BATH_DURATION_MIN} мин)`)),
           isLive: false,
           details: {
-            headline: `Купание запланировано на ~${formatClockFromMs(Math.max(nowMs, bathStartMs))}`,
+            headline: `Купание: ${formatClockFromMs(actualBathStartMs)}–${formatClockFromMs(actualBathEndMs)} (~${BATH_DURATION_MIN} мин)`,
             causalChain: [
               bathSourceNote,
+              ...(bathSleepNote ? [bathSleepNote] : []),
               ...(bathFeedNote ? [bathFeedNote] : []),
               ...(bathDoctorNote ? [bathDoctorNote] : []),
-              `После купания останется ~25–30 минут на крем, пижаму, кормление и спокойное засыпание к ${win.startClock}.`
+              mergesWithRitual
+                ? `До ночного отбоя (${win.startClock}) остаётся немного времени, поэтому после купания (~${formatClockFromMs(actualBathEndMs)}) сразу переходите к пижаме, кормлению и сну — отдельный ритуал не дублируется.`
+                : `На купание, вытирание и переодевание заложено ${BATH_DURATION_MIN} мин — спокойный ритуал начнётся только после завершения (${formatClockFromMs(ritualMs)}).`
             ],
             calculationRows: [
               { label: 'Отбой на ночь', value: win.startClock, source: 'ваши настройки ночи' },
-              { label: 'Привычное время', value: personal.typicalBathStartMin !== null ? formatClockMinutes(personal.typicalBathStartMin) : 'не накоплено', source: personal.bathSamplesCount >= 2 ? `${personal.bathSamplesCount} купаний за 14 дн.` : 'ориентир −50 мин до сна' },
+              { label: 'Время на купание', value: `~${BATH_DURATION_MIN} мин`, source: 'ванна + вытирание + крем' },
+              { label: 'Привычное время', value: personal.typicalBathStartMin !== null ? formatClockMinutes(personal.typicalBathStartMin) : 'не накоплено', source: personal.bathSamplesCount >= 2 ? `${personal.bathSamplesCount} купаний за 14 дн.` : 'ориентир −60 мин до сна' },
               ...(nearbyFeed ? [{ label: 'Ближайшее кормление', value: formatClockFromMs(nearbyFeed.timeMs), source: 'план кормлений' }] : [])
             ],
             quietHoursNote: null,
@@ -1347,7 +1456,8 @@ export function computeDayScheduleForecast(appState = store.appState, nowMs = Da
       }
     }
 
-    if (ritualMs > nowMs && ritualMs < tonightBedtimeMs) {
+    const ritualDurationMin = Math.round((tonightBedtimeMs - ritualMs) / 60000);
+    if (ritualMs > nowMs && ritualDurationMin >= MIN_RITUAL_DURATION_MIN) {
       events.push({
         id: 'plan_ritual',
         kind: 'ritual',
@@ -1356,18 +1466,22 @@ export function computeDayScheduleForecast(appState = store.appState, nowMs = Da
         endTimeMs: tonightBedtimeMs,
         title: 'Спокойный ритуал перед сном',
         shortLabel: 'Ритуал',
-        subtitle: 'Приглушить свет, тихие игры',
+        subtitle: `~${ritualDurationMin} мин • приглушить свет, тихие игры`,
         badgeText: '',
-        reasonSummary: `За 25 мин до ночного отбоя (${win.startClock})`,
+        reasonSummary: scheduledBathEndMs
+          ? `После купания (~${formatClockFromMs(scheduledBathEndMs)}), за ${ritualDurationMin} мин до сна`
+          : `За ${ritualDurationMin} мин до ночного отбоя (${win.startClock})`,
         isLive: false,
         details: {
           headline: `С ${formatClockFromMs(ritualMs)} пора замедляться к ночному сну`,
           causalChain: [
             `Ваше настроенное начало ночного сна: ${win.startClock}.`,
+            ...(scheduledBathEndMs ? [`Старт поставлен после завершения купания (~${formatClockFromMs(scheduledBathEndMs)}), чтобы всё шло спокойно и без спешки.`] : []),
             'Повторяющаяся цепочка (приглушённый свет → пижама → кормление/колыбельная) помогает мозгу малыша легче перейти в сон.'
           ],
           calculationRows: [
-            { label: 'Длительность ритуала', value: '25 мин', source: 'рекомендация консультантов по сну' },
+            { label: 'Длительность ритуала', value: `${ritualDurationMin} мин`, source: 'рекомендация консультантов по сну' },
+            ...(scheduledBathEndMs ? [{ label: 'Окончание купания', value: formatClockFromMs(scheduledBathEndMs), source: 'план купания (+25 мин)' }] : []),
             { label: 'Начало ночи', value: win.startClock, source: 'ваши настройки' }
           ],
           quietHoursNote: quietHours.allDayQuiet ? null : 'После 20:00 шуметь по закону нельзя — самое спокойное время для засыпания.',
@@ -1418,7 +1532,7 @@ export function computeDayScheduleForecast(appState = store.appState, nowMs = Da
   // Сортируем хронологически (отменённая прогулка остаётся на месте визита, но чуть ниже карточки врача)
   events.sort((a, b) => {
     if (a.timeMs !== b.timeMs) return a.timeMs - b.timeMs;
-    const order = { doctor: 0, walk: 1, feeding: 2, nap: 3, wake_up: 3, bath: 4, ritual: 5, bedtime: 6 };
+    const order = { doctor: 0, wake_up: 1, nap: 2, walk: 3, feeding: 4, bath: 5, ritual: 6, bedtime: 7 };
     return (order[a.kind] ?? 9) - (order[b.kind] ?? 9);
   });
 
